@@ -393,9 +393,13 @@ function parseReceiptLines(raw) {
     const number = Number(normalized);
     return Number.isFinite(number) ? Math.round(number * 100) : null;
   };
+  const cleanName = value => String(value || "")
+    .replace(/^\d+\s+/, "")
+    .replace(/\s+[@฿]\s*[\d,.]+\s*$/i, "")
+    .replace(/[.\s]+$/, "").trim();
   const addLine = (name, rawAmount) => {
     const amount = parseAmount(rawAmount);
-    name = String(name || "").replace(/[.\s]+$/, "").trim();
+    name = cleanName(name);
     if (amount == null) return;
     const lower = name.toLowerCase().replace(/[^a-z0-9% ]/g, "").trim();
     if (/^(sub\s?total|subtotal)$/.test(lower)) result.subtotal = amount;
@@ -410,15 +414,24 @@ function parseReceiptLines(raw) {
     }
   };
   for (const line of lines) {
-    // Amounts may appear on their own line, sometimes with a space after the currency symbol.
     const standalone = line.match(/^\$?\s*(-?\d[\d,]*[.]\d{2})\s*$/);
-    const spacedCurrency = line.match(/^\$\s*(-?\d[\d,]*[.]\d{2})\s*$/);
-    if (standalone || spacedCurrency) {
-      const amountText = (standalone || spacedCurrency)[1];
-      if (pendingName) addLine(pendingName, amountText);
-      else if (pendingQuantity) addLine("Unidentified item (check name)", amountText);
+    if (standalone) {
+      if (pendingName) addLine(pendingName, standalone[1]);
+      else if (pendingQuantity) addLine("Unidentified item (check name)", standalone[1]);
       pendingName = "";
       pendingQuantity = false;
+      continue;
+    }
+    // Many receipts print "ITEM @ UNIT PRICE" and put the extended line total below it.
+    const unitPriceLine = line.match(/^(.*?)\s+[@฿]\s*\$?([\d,]+[.]\d{2})\s*$/i);
+    if (unitPriceLine) {
+      const name = cleanName(unitPriceLine[1]);
+      if (name && !/^\d+$/.test(name)) {
+        pendingName = name;
+        pendingQuantity = false;
+      } else {
+        pendingQuantity = true;
+      }
       continue;
     }
     const sameLine = line.match(/^(.*?)\s+\$?(-?\d[\d,]*[.]\d{2})\s*$/);
@@ -435,7 +448,8 @@ function parseReceiptLines(raw) {
     }
     if (/^\d+[\/\d]+$/.test(line)) continue;
     if (/^\$?\s*[\d,.]+$/.test(line)) continue;
-    pendingName = line;
+    if (pendingName) pendingName += " " + line;
+    else pendingName = line;
   }
   return result;
 }
