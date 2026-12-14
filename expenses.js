@@ -385,6 +385,8 @@ function parseReceiptLines(raw) {
   ).filter(line => line && !/^[-|\s]+$/.test(line));
   let pendingName = "";
   let pendingQuantity = false;
+  let footerStarted = false;
+  const footerAmounts = [];
   const parseAmount = value => {
     let normalized = value.replace(/[$\s]/g, "");
     if (/^\d{1,3}(,\d{3})+\.\d{2}$/.test(normalized)) normalized = normalized.replace(/,/g, "");
@@ -414,9 +416,23 @@ function parseReceiptLines(raw) {
     }
   };
   for (const line of lines) {
-    const standalone = line.match(/^\$?\s*(-?\d[\d,]*[.]\d{2})\s*$/);
+    const footerLabel = line.toLowerCase().replace(/[^a-z ]/g, "").trim();
+    if (/^(food\\s+tax|tax|hst|gst|vat|sales\\s+tax)$/.test(footerLabel)) {
+      footerStarted = true;
+      pendingName = "";
+      pendingQuantity = false;
+      continue;
+    }
+    if (/^(grand\\s+)?total$|^amount due$/.test(footerLabel)) {
+      footerStarted = true;
+      pendingName = "";
+      pendingQuantity = false;
+      continue;
+    }
+    const standalone = line.match(/^\\$?\\s*(-?\\d[\\d,]*[.]\\d{2})\\s*$/);
     if (standalone) {
-      if (pendingName) addLine(pendingName, standalone[1]);
+      if (footerStarted) footerAmounts.push(parseAmount(standalone[1]));
+      else if (pendingName) addLine(pendingName, standalone[1]);
       else if (pendingQuantity) addLine("Unidentified item (check name)", standalone[1]);
       pendingName = "";
       pendingQuantity = false;
@@ -450,6 +466,24 @@ function parseReceiptLines(raw) {
     if (/^\$?\s*[\d,.]+$/.test(line)) continue;
     if (pendingName) pendingName += " " + line;
     else pendingName = line;
+  }
+  // Some receipts print footer labels first, followed by a column of amounts.
+  // Match those amounts to the item subtotal and the arithmetic total.
+  if (footerAmounts.length) {
+    const itemSum = result.items.reduce((sum, item) => sum + item.amount_cents, 0);
+    const amounts = footerAmounts.filter(Number.isFinite);
+    const subtotalMatch = amounts.find(amount => amount === itemSum);
+    if (subtotalMatch != null) result.subtotal = subtotalMatch;
+    const totalMatch = amounts.find(amount =>
+      amount > itemSum && amounts.some(other => other > 0 && itemSum + other === amount)
+    );
+    if (totalMatch != null) {
+      result.total = totalMatch;
+      if (!result.tax) result.tax = totalMatch - itemSum;
+    } else if (subtotalMatch != null && !result.tax) {
+      const taxMatch = amounts.find(amount => amount > 0 && amount !== subtotalMatch && itemSum + amount > itemSum);
+      if (taxMatch != null) result.tax = taxMatch;
+    }
   }
   return result;
 }
