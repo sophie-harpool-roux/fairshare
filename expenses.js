@@ -427,7 +427,7 @@ function updateReceiptTotal() {
   $("receiptTotal").textContent = "Receipt total: " + money(total);
 }
 function applyParsedReceipt(parsed) {
-  receiptDraft = parsed.items.map(item => ({...item,claims:new Set(members.map(m => m.id))}));
+  receiptDraft = parsed.items.map(item => ({...item,claims:new Set()}));
   $("receiptTax").value = formatDollars(parsed.tax);
   $("receiptTip").value = formatDollars(parsed.tip);
   $("receiptTitle").value = groupSelect.selectedOptions[0]?.textContent ? "Receipt · " + groupSelect.selectedOptions[0].textContent : "Receipt";
@@ -504,7 +504,7 @@ $("realExpenseForm")?.addEventListener("submit",async event => {
     if (tipCents > 0) rows.push({expense_id:expenseId,name:"Tip",amount_cents:tipCents,quantity:1,sort_order:rows.length,tags:[],is_unclassified:false});
     const { data: savedItems, error: itemError } = await supabase.from("expense_items").insert(rows).select("id,name");
     if (itemError) throw itemError;
-    const itemByNameIndex = savedItems || [];
+    const itemByNameIndex = [...(savedItems || [])].sort((a,b) => Number(a.sort_order) - Number(b.sort_order));
     const claimsToInsert = [];
     receiptDraft.forEach((item,index) => {
       const saved = itemByNameIndex[index];
