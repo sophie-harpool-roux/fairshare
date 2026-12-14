@@ -282,6 +282,16 @@ function showExpenseView(view) {
 }
 $("realExpenseTabList")?.addEventListener("click", () => showExpenseView("list"));
 $("realExpenseTabBalances")?.addEventListener("click", () => showExpenseView("balances"));
+window.addEventListener("fairshare:open-group", async event => {
+  const groupId = event.detail?.groupId;
+  if (!groupId || !groupSelect) return;
+  groupSelect.value = groupId;
+  if (groupSelect.value !== groupId) return say("That group is not available in your account. Refresh and try again.", true);
+  window.go?.("trip");
+  showExpenseView("list");
+  try { await loadMembersAndExpenses(); }
+  catch (error) { say("Could not open this group: " + error.message, true); }
+});
 $("realExpenseGroup")?.addEventListener("change", () => loadMembersAndExpenses().catch(error => say(error.message, true)));
 $("realExpenseForm")?.addEventListener("submit", async event => {
   event.preventDefault();
