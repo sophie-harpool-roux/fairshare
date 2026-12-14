@@ -930,6 +930,8 @@ let curScreen='dash';
 function go(k){curScreen=k;Object.keys(NAVOF).forEach(s=>{$('scr-'+s).hidden=s!==k;});
   document.querySelectorAll('.tabs button').forEach(b=>{if(b.dataset.go===NAVOF[k])b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   window.scrollTo(0,0);if(k==='dash')renderDash();if(k==='flow')showStep(step);if(k==='profile')renderProfile();renderTrip();renderHome();renderGroupPickers();}
+// Expose navigation for the real Supabase group cards module.
+window.go = go;
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
 let step=1;
 function showStep(n){step=n;[1,2,3].forEach(i=>{$('step'+i).hidden=i!==n;});
