@@ -366,6 +366,7 @@ $("realExpenseGroup")?.addEventListener("change", () => loadMembersAndExpenses()
 
 let receiptDraft = [];
 let receiptPhotoFile = null;
+let receiptExpectedSubtotal = null;
 const receiptPhotoInput = $("receiptPhoto");
 const receiptTextInput = $("receiptText");
 const receiptReview = $("receiptReview");
@@ -376,21 +377,46 @@ const formatDollars = cents => (Number(cents || 0) / 100).toFixed(2);
 
 function parseReceiptLines(raw) {
   const result = { items: [], tax: 0, tip: 0, subtotal: null, total: null };
-  String(raw || "").split(/\r?\n/).forEach(line => {
-    const cleaned = line.trim().replace(/[.·•]{2,}/g, " ").replace(/\s+/g, " ");
-    const match = cleaned.match(/^(.*?)\s+\$?(-?\d[\d,]*\.\d{2})\s*$/);
-    if (!match) return;
-    const name = match[1].replace(/[.\s]+$/, "").trim();
-    const amount = Math.round(Number(match[2].replace(/,/g, "")) * 100);
+  const lines = String(raw || "").split(/\r?\n/).map(line =>
+    line.trim().replace(/[.·•]{2,}/g, " ").replace(/\s+/g, " ")
+  ).filter(Boolean);
+  const moneyMatch = line => line.match(/(?:^|\s)\$?(-?\d[\d,]*[.,]\d{2})\s*$/);
+  const cleanName = value => value.replace(/[.\s]+$/, "").trim();
+  const addLine = (name, rawAmount) => {
+    name = cleanName(name);
     if (!name) return;
-    const lower = name.toLowerCase();
+    const normalized = rawAmount.replace(/,(?=\d{2}$)/, ".").replace(/,/g, "");
+    const amount = Math.round(Number(normalized) * 100);
+    if (!Number.isFinite(amount)) return;
+    const lower = name.toLowerCase().replace(/[^a-z0-9% ]/g, "").trim();
     if (/^(sub\s?total|subtotal)$/.test(lower)) result.subtotal = amount;
     else if (/\b(tax|hst|gst|vat)\b/.test(lower)) result.tax += amount;
     else if (/\b(tip|gratuity)\b/.test(lower)) result.tip += amount;
     else if (/^(grand\s+)?total$|^amount due$/.test(lower)) result.total = amount;
     else if (/\b(change|cash|visa|mastercard|card|tendered)\b/.test(lower)) return;
-    else result.items.push({ name, amount_cents: amount, claims: new Set() });
-  });
+    else if (!/^\d+(?:\s*%|\s*@.*)?$/.test(lower) && !/^\d+[\/\d]+$/.test(lower)) {
+      result.items.push({ name, amount_cents: amount, claims: new Set() });
+    }
+  };
+  let pendingName = "";
+  for (const line of lines) {
+    const match = line.match(/^(.*?)\s+\$?(-?\d[\d,]*[.,]\d{2})\s*$/);
+    if (match && cleanName(match[1])) {
+      addLine(match[1], match[2]);
+      pendingName = "";
+      continue;
+    }
+    if (moneyMatch(line)) {
+      const amount = moneyMatch(line)[1];
+      if (pendingName) addLine(pendingName, amount);
+      pendingName = "";
+      continue;
+    }
+    // Quantity/unit-price rows and reference codes are not item names.
+    if (/^\d+(?:\s+@\s*\$?[\d,.]+)?$/.test(line) || /^\d+[\/\d]+$/.test(line) || /^\d+\s*%$/.test(line)) continue;
+    if (/^\$?\s*[\d,.]+$/.test(line)) continue;
+    pendingName = line;
+  }
   return result;
 }
 function receiptPeopleWeights() {
@@ -446,8 +472,16 @@ function updateReceiptTotal() {
   const subtotal = receiptDraft.reduce((sum,item) => sum + Number(item.amount_cents || 0),0);
   const total = subtotal + centsFromInput("receiptTax") + centsFromInput("receiptTip");
   $("receiptTotal").textContent = "Receipt total: " + money(total);
+  if (receiptExpectedSubtotal != null) {
+    const matches = subtotal === receiptExpectedSubtotal;
+    receiptStatus.textContent = matches
+      ? "Item prices now match the printed subtotal. Review the names and claims before saving."
+      : "Not ready to save: item prices add up to " + money(subtotal) + ", but the printed subtotal is " + money(receiptExpectedSubtotal) + ". Correct or remove misread lines until they match.";
+    receiptStatus.style.color = matches ? "var(--ok)" : "var(--bad)";
+  }
 }
 function applyParsedReceipt(parsed) {
+  receiptExpectedSubtotal = parsed.subtotal;
   receiptDraft = parsed.items.map(item => ({...item,claims:new Set()}));
   $("receiptTax").value = formatDollars(parsed.tax);
   $("receiptTip").value = formatDollars(parsed.tip);
@@ -455,9 +489,13 @@ function applyParsedReceipt(parsed) {
   receiptReview.hidden = false;
   renderReceiptDraft();
   const parsedSum = parsed.items.reduce((sum,item) => sum + item.amount_cents,0);
-  receiptStatus.textContent = parsed.subtotal != null && parsed.subtotal !== parsedSum
-    ? "The extracted items add up to " + money(parsedSum) + ", but the printed subtotal is " + money(parsed.subtotal) + ". Check for missing or misread lines."
-    : "Receipt read. Review every item and who shared it before saving.";
+  if (parsed.subtotal != null && parsed.subtotal !== parsedSum) {
+    receiptStatus.textContent = "Not ready to save: extracted items add up to " + money(parsedSum) + ", but the printed subtotal is " + money(parsed.subtotal) + ". Correct or remove misread lines until they match.";
+    receiptStatus.style.color = "var(--bad)";
+  } else {
+    receiptStatus.textContent = "Receipt read. Review every item and who shared it before saving.";
+    receiptStatus.style.color = "var(--muted)";
+  }
 }
 receiptPhotoInput?.addEventListener("change",event => {
   receiptPhotoFile = event.target.files?.[0] || null;
@@ -502,6 +540,9 @@ $("realExpenseForm")?.addEventListener("submit",async event => {
   const subtotalCents = receiptDraft.reduce((sum,item) => sum + Number(item.amount_cents || 0),0);
   const totalCents = subtotalCents + taxCents + tipCents;
   if (!title || !receiptDraft.length || totalCents <= 0) return say("Read a receipt and check its items before saving.",true);
+  if (receiptExpectedSubtotal != null && subtotalCents !== receiptExpectedSubtotal) {
+    return say("This receipt is not ready to save. Item prices must match the printed subtotal of " + money(receiptExpectedSubtotal) + ". Correct or remove misread lines first.",true);
+  }
   if (receiptDraft.some(item => !item.name.trim() || !Number.isFinite(item.amount_cents))) return say("Every item needs a name and a valid price.",true);
   if (receiptDraft.some(item => item.amount_cents > 0 && item.claims.size === 0)) return say("Assign every item to at least one person.",true);
   if (!payerId) return say("Choose who paid.",true);
@@ -543,7 +584,7 @@ $("realExpenseForm")?.addEventListener("submit",async event => {
       const { error: claimError } = await supabase.from("item_claims").insert(claimsToInsert);
       if (claimError) throw claimError;
     }
-    receiptDraft = []; receiptTextInput.value = ""; receiptPhotoInput.value = ""; receiptPhotoFile = null;
+    receiptDraft = []; receiptExpectedSubtotal = null; receiptTextInput.value = ""; receiptPhotoInput.value = ""; receiptPhotoFile = null;
     receiptReview.hidden = true; receiptStatus.textContent = "";
     await loadExpenses();
     say("Itemized receipt saved.");
