@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Fairshare — split fairly",
+  "short_name": "Fairshare",
+  "description": "Split receipts, trips, events and household costs fairly.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#faf5ee",
+  "theme_color": "#245f3f",
+  "icons": [
+    {"src":"/icons/icon-192.svg","sizes":"192x192","type":"image/svg+xml","purpose":"any"},
+    {"src":"/icons/icon-512.svg","sizes":"512x512","type":"image/svg+xml","purpose":"any"}
+  ]
+}
