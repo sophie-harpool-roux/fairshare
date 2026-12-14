@@ -20,6 +20,12 @@ if (screen) {
     <p class="sub">Add an expense to a group and choose who shares it. Saved expenses stay with the group.</p>
     <label class="small" for="realExpenseGroup">Group</label>
     <select id="realExpenseGroup" style="display:block;width:100%;max-width:440px;padding:10px;border:1px solid var(--line);border-radius:10px;margin:5px 0 14px"></select>
+    <section style="margin:12px 0 18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)">
+      <h3 style="font-size:18px">My sharing preferences</h3>
+      <p class="small">Fairshare uses these preferences to suggest who should be excluded from matching receipt items. You can always change every suggestion before saving.</p>
+      <div id="dietPreferenceOptions" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
+      <div id="dietPreferenceStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
+    </section>
     <form id="realExpenseForm">
       <h3 style="margin:12px 0 6px">Scan a receipt</h3>
       <p class="small">Upload a receipt photo. Fairshare will read the lines, then everyone can claim what they had.</p>
@@ -34,7 +40,7 @@ if (screen) {
       <div id="receiptReadStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
       <div id="receiptReview" hidden style="margin-top:18px">
         <h3 style="font-size:20px">Review receipt items</h3>
-        <p class="small">Check the names and prices. Tap the people who shared each item.</p>
+        <p class="small">Check the names and prices. Fairshare preselects people based on saved preferences, then you can adjust every item. Preference matches are shown beside names.</p>
         <label style="display:block;margin-top:12px">Expense name<input id="receiptTitle" type="text" maxlength="100" required placeholder="Dinner at Harbor Table" style="display:block;width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;margin-top:4px"></label>
         <div id="receiptItems" style="margin-top:12px"></div>
         <button class="btn" id="addReceiptItem" type="button" style="margin-top:8px">Add item</button>
@@ -127,14 +133,15 @@ async function loadMembersAndExpenses() {
   if (error) throw error;
   const ids = [...new Set((rows || []).map(row => row.user_id))];
   const { data: profiles, error: profileError } = ids.length
-    ? await supabase.from("profiles").select("id,display_name").in("id", ids)
+    ? await supabase.from("profiles").select("id,display_name,dietary_preferences").in("id", ids)
     : { data: [], error: null };
   if (profileError) throw new Error("Couldn't read group member names. Check the profiles table's SELECT policy: " + profileError.message);
   const byId = new Map((profiles || []).map(profile => [profile.id, profile]));
-  members = ids.map(id => ({ id, name: displayName(byId.get(id), id) }));
+  members = ids.map(id => ({ id, name: displayName(byId.get(id), id), preferences: new Set(byId.get(id)?.dietary_preferences || []) }));
   selectedMembers = new Set(ids);
   renderMembers();
   renderPayers();
+  renderDietPreferenceControls();
   await loadExpenses();
   say("");
 }
@@ -498,6 +505,71 @@ function receiptPeopleWeights() {
   });
   return weights;
 }
+const DIETARY_OPTIONS = [
+  {id:"vegetarian",label:"Vegetarian"},
+  {id:"vegan",label:"Vegan"},
+  {id:"dairy_free",label:"Dairy-free"},
+  {id:"gluten_free",label:"Gluten-free"},
+  {id:"nut_free",label:"Nut-free"},
+  {id:"no_pork",label:"No pork"},
+  {id:"no_alcohol",label:"No alcohol"}
+];
+function preferenceConflict(itemName, preferences) {
+  const name = String(itemName || "").toLowerCase();
+  const rules = {
+    meat: /\\b(chicken|beef|steak|pork|bacon|ham|sausage|burger|turkey|lamb|brisket|pepperoni|meatball|ribs?|wings?|salami|prosciutto|hot dog|bratwurst|veal|duck|chorizo|carnitas|pulled pork)\\b/i,
+    seafood: /\\b(shrimp|prawn|crab|lobster|fish|salmon|tuna|cod|anchov|sardine|clam|mussel|oyster|scallop|seafood)\\b/i,
+    dairy: /\\b(milk|cheese|butter|cream|yogurt|yoghurt|whey|casein|ice cream)\\b/i,
+    egg: /\\b(egg|eggs|omelet|omelette|mayo|mayonnaise)\\b/i,
+    gluten: /\\b(wheat|bread|pasta|noodle|flour|crouton|tortilla|barley|rye)\\b/i,
+    nuts: /\\b(almond|cashew|walnut|pecan|pistachio|peanut|hazelnut|nut butter)\\b/i,
+    alcohol: /\\b(beer|wine|vodka|rum|whiskey|whisky|tequila|gin|brandy|liqueur|cocktail)\\b/i,
+    pork: /\\b(pork|bacon|ham|prosciutto|pepperoni|sausage|chorizo|lard)\\b/i
+  };
+  const conflicts = [];
+  if (preferences.has("vegetarian") && (rules.meat.test(name) || rules.seafood.test(name))) conflicts.push("vegetarian");
+  if (preferences.has("vegan") && (rules.meat.test(name) || rules.seafood.test(name) || rules.dairy.test(name) || rules.egg.test(name))) conflicts.push("vegan");
+  if (preferences.has("dairy_free") && rules.dairy.test(name)) conflicts.push("dairy-free");
+  if (preferences.has("gluten_free") && rules.gluten.test(name)) conflicts.push("gluten-free");
+  if (preferences.has("nut_free") && rules.nuts.test(name)) conflicts.push("nut-free");
+  if (preferences.has("no_pork") && rules.pork.test(name)) conflicts.push("no pork");
+  if ((preferences.has("no_alcohol") || preferences.has("halal")) && rules.alcohol.test(name)) conflicts.push("no alcohol");
+  if (preferences.has("halal") && rules.pork.test(name)) conflicts.push("halal");
+  return [...new Set(conflicts)];
+}
+function renderDietPreferenceControls() {
+  const box = $("dietPreferenceOptions");
+  const status = $("dietPreferenceStatus");
+  if (!box || !currentUser) return;
+  box.replaceChildren();
+  const me = members.find(member => member.id === currentUser.id);
+  const selected = me?.preferences || new Set();
+  DIETARY_OPTIONS.forEach(pref => {
+    const label = document.createElement("label");
+    label.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:14px";
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.checked = selected.has(pref.id);
+    input.addEventListener("change", async () => {
+      const next = new Set(selected);
+      if (input.checked) next.add(pref.id); else next.delete(pref.id);
+      input.disabled = true;
+      if (status) status.textContent = "Saving your preferences…";
+      try {
+        const { error } = await supabase.from("profiles").update({dietary_preferences:[...next]}).eq("id", currentUser.id);
+        if (error) throw error;
+        if (me) me.preferences = next;
+        if (status) status.textContent = next.size ? "Saved. Matching items will be suggested as excluded for you." : "Saved. No dietary preferences are active.";
+        if (receiptDraft.length) renderReceiptDraft();
+      } catch (error) {
+        input.checked = !input.checked;
+        if (status) status.textContent = "Couldn't save preferences: " + error.message;
+      } finally { input.disabled = false; }
+    });
+    label.append(input, document.createTextNode(pref.label));
+    box.append(label);
+  });
+  if (status && !status.textContent) status.textContent = selected.size ? "Your preferences are saved to your profile." : "No preferences saved yet.";
+}
 function renderReceiptDraft() {
   receiptItemsBox.replaceChildren();
   receiptDraft.forEach((item, index) => {
@@ -522,11 +594,13 @@ function renderReceiptDraft() {
     members.forEach(member => {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.textContent = member.name;
+      const conflicts = preferenceConflict(item.name, member.preferences || new Set());
+      chip.textContent = member.name + (conflicts.length ? " · " + conflicts.join(", ") : "");
+      chip.title = conflicts.length ? "Preference match: " + conflicts.join(", ") + ". Tap to override if this person should share it." : "Tap to change who shares this item.";
       const paint = () => {
         const on = item.claims.has(member.id);
         chip.setAttribute("aria-pressed",String(on));
-        chip.style.cssText = "padding:7px 12px;border-radius:999px;border:2px solid "+(on?"#245b3c":"#8b8175")+";background:"+(on?"#245b3c":"#fff")+";color:"+(on?"#fff":"#29251f")+";font:600 14px system-ui;cursor:pointer";
+        chip.style.cssText = "padding:7px 12px;border-radius:999px;border:2px solid "+(on?"#245b3c":conflicts.length?"#b7791f":"#8b8175")+";background:"+(on?"#245b3c":"#fff")+";color:"+(on?"#fff":conflicts.length?"#80520b":"#29251f")+";font:600 14px system-ui;cursor:pointer";
       };
       paint();
       chip.addEventListener("click",() => { if(item.claims.has(member.id)) item.claims.delete(member.id); else item.claims.add(member.id); paint(); updateReceiptTotal(); });
@@ -552,7 +626,10 @@ function updateReceiptTotal() {
 function applyParsedReceipt(parsed) {
   receiptExpectedSubtotal = parsed.subtotal;
   receiptExpectedTotal = parsed.total;
-  receiptDraft = parsed.items.map(item => ({...item,claims:new Set()}));
+  receiptDraft = parsed.items.map(item => ({
+    ...item,
+    claims: new Set(members.filter(member => !preferenceConflict(item.name, member.preferences || new Set()).length).map(member => member.id))
+  }));
   $("receiptTax").value = formatDollars(parsed.tax);
   $("receiptTip").value = formatDollars(parsed.tip);
   $("receiptTitle").value = groupSelect.selectedOptions[0]?.textContent ? "Receipt · " + groupSelect.selectedOptions[0].textContent : "Receipt";
