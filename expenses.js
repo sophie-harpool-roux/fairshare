@@ -518,14 +518,14 @@ const DIETARY_OPTIONS = [
 function preferenceConflict(itemName, preferences) {
   const name = String(itemName || "").toLowerCase();
   const rules = {
-    meat: /\\b(chicken|beef|steak|pork|bacon|ham|sausage|burger|turkey|lamb|brisket|pepperoni|meatball|ribs?|wings?|salami|prosciutto|hot dog|bratwurst|veal|duck|chorizo|carnitas|pulled pork)\\b/i,
-    seafood: /\\b(shrimp|prawn|crab|lobster|fish|salmon|tuna|cod|anchov|sardine|clam|mussel|oyster|scallop|seafood)\\b/i,
-    dairy: /\\b(milk|cheese|butter|cream|yogurt|yoghurt|whey|casein|ice cream)\\b/i,
-    egg: /\\b(egg|eggs|omelet|omelette|mayo|mayonnaise)\\b/i,
-    gluten: /\\b(wheat|bread|pasta|noodle|flour|crouton|tortilla|barley|rye)\\b/i,
-    nuts: /\\b(almond|cashew|walnut|pecan|pistachio|peanut|hazelnut|nut butter)\\b/i,
-    alcohol: /\\b(beer|wine|vodka|rum|whiskey|whisky|tequila|gin|brandy|liqueur|cocktail)\\b/i,
-    pork: /\\b(pork|bacon|ham|prosciutto|pepperoni|sausage|chorizo|lard)\\b/i
+    meat: /\b(chicken|beef|steak|pork|bacon|ham|sausage|burger|turkey|lamb|brisket|pepperoni|meatball|ribs?|wings?|salami|prosciutto|hot dog|bratwurst|veal|duck|chorizo|carnitas|pulled pork)\b/i,
+    seafood: /\b(shrimp|prawn|crab|lobster|fish|salmon|tuna|cod|anchov|sardine|clam|mussel|oyster|scallop|seafood)\b/i,
+    dairy: /\b(milk|cheese|butter|cream|yogurt|yoghurt|whey|casein|ice cream)\b/i,
+    egg: /\b(egg|eggs|omelet|omelette|mayo|mayonnaise)\b/i,
+    gluten: /\b(wheat|bread|pasta|noodle|flour|crouton|tortilla|barley|rye)\b/i,
+    nuts: /\b(almond|cashew|walnut|pecan|pistachio|peanut|hazelnut|nut butter)\b/i,
+    alcohol: /\b(beer|wine|vodka|rum|whiskey|whisky|tequila|gin|brandy|liqueur|cocktail)\b/i,
+    pork: /\b(pork|bacon|ham|prosciutto|pepperoni|sausage|chorizo|lard)\b/i
   };
   const conflicts = [];
   if (preferences.has("vegetarian") && (rules.meat.test(name) || rules.seafood.test(name))) conflicts.push("vegetarian");
@@ -559,6 +559,7 @@ function renderDietPreferenceControls() {
         const { error } = await supabase.from("profiles").update({dietary_preferences:[...next]}).eq("id", currentUser.id);
         if (error) throw error;
         if (me) me.preferences = next;
+        if (input.checked) receiptDraft.forEach(item => { if (preferenceConflict(item.name, next).length) item.claims.delete(currentUser.id); });
         if (status) status.textContent = next.size ? "Saved. Matching items will be suggested as excluded for you." : "Saved. No dietary preferences are active.";
         if (receiptDraft.length) renderReceiptDraft();
       } catch (error) {
