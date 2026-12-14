@@ -28,7 +28,7 @@ if (screen) {
     </section>
     <form id="realExpenseForm">
       <h3 style="margin:12px 0 6px">Scan a receipt</h3>
-      <p class="small">Upload a receipt photo. When AI extraction is enabled, the image is sent to Anthropic Claude to read the receipt. Use test receipts and remove payment-card details.</p>
+      <p class="small">Upload a receipt photo and Fairshare will read it locally in your browser. The image is not sent to an AI provider. Review the extracted items before saving.</p>
       <label class="small" for="receiptPhoto">Receipt photo</label>
       <input id="receiptPhoto" type="file" accept="image/*" capture="environment" style="display:block;margin:6px 0 12px">
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -62,13 +62,13 @@ if (screen) {
     <div id="realExpenseListView" style="margin-top:12px"><h3 style="font-size:20px">Saved expenses</h3><div id="realExpenseList" style="margin-top:10px"></div></div>
     <div id="realExpenseBalanceView" hidden style="margin-top:12px"><h3 style="font-size:20px">Group balances</h3><p class="sub">Each person’s shares are compared with what they paid. Suggested payments bring everyone even.</p><div id="realExpenseBalanceSummary" style="margin-top:12px"></div><div id="realExpenseSettlements" style="margin-top:16px"></div></div>
     <section style="margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)">
-      <h3 style="font-size:19px;margin:0 0 6px">AI explanation</h3>
-      <p class="small">Ask a question about this group’s expenses, balances, or suggested payments. The current split summary, including member names and item details, is sent to Anthropic Claude. Review the saved items and claims before acting on any suggestion.</p>
+      <h3 style="font-size:19px;margin:0 0 6px">Understand this split</h3>
+      <p class="small">Get a plain-language breakdown of the saved expenses, each person's balance, and the suggested transfers. This explanation is calculated from your group's saved data in your browser. Nothing is sent to an AI provider.</p>
       <label class="small" for="fairshareAiQuestion">Your question</label>
-      <textarea id="fairshareAiQuestion" rows="2" maxlength="600" placeholder="Why does Alex owe more? How could we settle these balances?" style="display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0 10px"></textarea>
-      <button class="btn primary" id="explainFairshare" type="button">Explain this split</button>
+      <textarea id="fairshareAiQuestion" rows="2" maxlength="600" placeholder="What do these balances mean?" style="display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0 10px"></textarea>
+      <button class="btn primary" id="explainFairshare" type="button">Show split breakdown</button>
       <div id="fairshareAiAnswer" class="small" role="status" aria-live="polite" style="margin-top:12px;white-space:pre-wrap"></div>
-      <p class="small" style="margin:10px 0 0">AI explanations can be wrong. Fairshare’s saved item assignments and cent-based calculations are the source of truth. No payments are made by this feature.</p>
+      <p class="small" style="margin:10px 0 0">This is a calculation-based explanation, not financial advice or a payment. Check the saved item assignments if a balance looks wrong.</p>
     </section>`;
   // This screen previously contained the prototype trip/event flow.
   // Replace that entire legacy layout so only the real group-expenses UI remains.
@@ -385,24 +385,41 @@ function showExpenseView(view) {
 $("realExpenseTabList")?.addEventListener("click", () => showExpenseView("list"));
 $("realExpenseTabBalances")?.addEventListener("click", () => showExpenseView("balances"));
 
-$("explainFairshare")?.addEventListener("click", async () => {
-  const button = $("explainFairshare");
+$("explainFairshare")?.addEventListener("click", () => {
   const answer = $("fairshareAiAnswer");
-  const question = $("fairshareAiQuestion")?.value.trim() || "Explain the current group balances and the main reasons behind them.";
-  if (!currentUser) { answer.textContent = "Sign in to use the AI explanation."; return; }
-  if (!currentBalanceContext?.expenses?.length) { answer.textContent = "Add and save an expense before asking for an explanation."; return; }
-  button.disabled = true;
-  answer.textContent = "Reviewing the current split…";
-  try {
-    const { data, error } = await supabase.functions.invoke("fairshare-ai", {
-      body: { task: "explain", question, snapshot: currentBalanceContext }
+  const snapshot = currentBalanceContext;
+  if (!currentUser) { answer.textContent = "Sign in to view this group's split."; return; }
+  if (!snapshot?.expenses?.length) { answer.textContent = "Add and save an expense before viewing the breakdown."; return; }
+
+  const lines = [];
+  lines.push("How the balances are calculated");
+  lines.push("Fairshare adds each person's payments, then subtracts the value of the items assigned to them. A positive balance means they should receive money back. A negative balance means they owe money.");
+  lines.push("");
+  lines.push("Group: " + snapshot.groupName);
+  lines.push("Saved expenses: " + snapshot.expenses.length);
+  lines.push("");
+  lines.push("Balances");
+  snapshot.balances.forEach(person => {
+    const amount = money(Math.abs(person.net_cents));
+    const result = person.net_cents > 0 ? "should receive " + amount : person.net_cents < 0 ? "owes " + amount : "is settled";
+    lines.push(person.person + " " + result);
+  });
+
+  if (snapshot.suggestedPayments?.length) {
+    lines.push("");
+    lines.push("Suggested transfers");
+    snapshot.suggestedPayments.forEach(payment => {
+      lines.push(payment.from + " pays " + payment.to + " " + money(payment.amount_cents));
     });
-    if (error) throw error;
-    if (!data?.answer) throw new Error("The AI response was empty.");
-    answer.textContent = data.answer;
-  } catch (error) {
-    answer.textContent = "AI explanation is not available yet. The secure Fairshare AI function needs to be deployed and configured in Supabase. Details: " + error.message;
-  } finally { button.disabled = false; }
+    lines.push("These transfers are suggestions only. Fairshare does not move money.");
+  } else {
+    lines.push("");
+    lines.push("No transfers are needed based on the current saved balances.");
+  }
+
+  lines.push("");
+  lines.push("To check a balance, open each saved expense and review who is assigned to each item. Tax and tip are allocated according to the saved item claims.");
+  answer.textContent = lines.join("\\n");
 });
 window.addEventListener("fairshare:open-group", async event => {
   const groupId = event.detail?.groupId;
@@ -720,39 +737,18 @@ $("readReceiptPhoto")?.addEventListener("click",async () => {
   const button = $("readReceiptPhoto");
   button.disabled = true; receiptStatus.textContent = "Reading the receipt photo. The first scan may take a little longer…";
   try {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("The receipt photo could not be opened."));
-      reader.readAsDataURL(receiptPhotoFile);
-    });
-    const imageBase64 = dataUrl.split(",")[1] || "";
-    const { data, error } = await supabase.functions.invoke("fairshare-ai", {
-      body: { task: "extract_receipt", imageBase64, mediaType: receiptPhotoFile.type }
-    });
-    if (error) throw error;
-    if (!data?.text) throw new Error("The AI could not read the receipt.");
-    receiptTextInput.value = data.text;
-    const parsed = parseReceiptLines(data.text);
-    if (!parsed.items.length) throw new Error("The AI response did not contain readable item prices.");
-    applyParsedReceipt(parsed);
-    receiptStatus.textContent = "AI extracted a draft. Check every item, amount, tax, tip, and assignment before saving.";
-  } catch (aiError) {
-    receiptStatus.textContent = "AI receipt reading isn't configured or couldn't read this photo. Trying local text recognition instead…";
+    const { createWorker } = await import("https://esm.sh/tesseract.js@6.0.1");
+    const worker = await createWorker("eng");
     try {
-      const { createWorker } = await import("https://esm.sh/tesseract.js@6.0.1");
-      const worker = await createWorker("eng");
-      try {
-        const result = await worker.recognize(receiptPhotoFile);
-        receiptTextInput.value = result.data.text || "";
-        const parsed = parseReceiptLines(result.data.text || "");
-        if (!parsed.items.length) throw new Error("I couldn't find item prices. Try a clearer photo or paste the receipt text.");
-        applyParsedReceipt(parsed);
-        receiptStatus.textContent = "Local text recognition created a draft. Review all details before saving.";
-      } finally { await worker.terminate(); }
-    } catch (ocrError) {
-      receiptStatus.textContent = "Couldn't read the photo: " + ocrError.message + " You can paste the receipt text instead.";
-    }
+      const result = await worker.recognize(receiptPhotoFile);
+      receiptTextInput.value = result.data.text || "";
+      const parsed = parseReceiptLines(result.data.text || "");
+      if (!parsed.items.length) throw new Error("I couldn't find item prices. Try a clearer photo or paste the receipt text.");
+      applyParsedReceipt(parsed);
+      receiptStatus.textContent = "Local text recognition created a draft. Review every item, amount, tax, tip, and assignment before saving. Your photo was processed in this browser.";
+    } finally { await worker.terminate(); }
+  } catch (ocrError) {
+    receiptStatus.textContent = "Couldn't read the photo locally: " + ocrError.message + " You can paste the receipt text instead.";
   } finally { button.disabled = false; }
 });
 $("parseReceiptText")?.addEventListener("click",() => {
