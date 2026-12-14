@@ -416,19 +416,19 @@ function parseReceiptLines(raw) {
   };
   for (const line of lines) {
     const footerLabel = line.toLowerCase().replace(/[^a-z ]/g, "").trim();
-    if (/^(food\\s+tax|tax|hst|gst|vat|sales\\s+tax)$/.test(footerLabel)) {
+    if (/^(food\s+tax|tax|hst|gst|vat|sales\s+tax)$/.test(footerLabel)) {
       footerStarted = true;
       pendingName = "";
       pendingQuantity = false;
       continue;
     }
-    if (/^(grand\\s+)?total$|^amount due$/.test(footerLabel)) {
+    if (/^(grand\s+)?total$|^amount due$/.test(footerLabel)) {
       footerStarted = true;
       pendingName = "";
       pendingQuantity = false;
       continue;
     }
-    const standalone = line.match(/^\\$?\\s*(-?\\d[\\d,]*[.]\\d{2})\\s*$/);
+    const standalone = line.match(/^\$?\s*(-?\d[\d,]*[.]\d{2})\s*$/);
     if (standalone) {
       if (footerStarted) footerAmounts.push(parseAmount(standalone[1]));
       else if (pendingName) addLine(pendingName, standalone[1]);
