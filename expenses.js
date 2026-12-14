@@ -138,6 +138,7 @@ async function loadMembersAndExpenses() {
   say("");
 }
 function renderMembers() {
+  if (!memberBox) return;
   memberBox.replaceChildren();
   members.forEach(member => {
     const button = document.createElement("button");
