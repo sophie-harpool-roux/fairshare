@@ -378,42 +378,62 @@ const formatDollars = cents => (Number(cents || 0) / 100).toFixed(2);
 function parseReceiptLines(raw) {
   const result = { items: [], tax: 0, tip: 0, subtotal: null, total: null };
   const lines = String(raw || "").split(/\r?\n/).map(line =>
-    line.trim().replace(/[.·•]{2,}/g, " ").replace(/\s+/g, " ")
-  ).filter(Boolean);
-  const moneyMatch = line => line.match(/(?:^|\s)\$?(-?\d[\d,]*[.,]\d{2})\s*$/);
-  const cleanName = value => value.replace(/[.\s]+$/, "").trim();
+    line.replace(/&#x20;/gi, " ").replace(/&nbsp;/gi, " ")
+      .replace(/^\s*\|\s*/, "").replace(/\s*\|\s*$/, "")
+      .replace(/^\s*\|?\s*:?-{2,}:?\s*\|?\s*$/, "")
+      .trim().replace(/[.·•]{2,}/g, " ").replace(/\s+/g, " ")
+  ).filter(line => line && !/^[-|\s]+$/.test(line));
+  let pendingName = "";
+  let pendingQuantity = false;
+  const parseAmount = value => {
+    let normalized = value.replace(/[$\s]/g, "");
+    if (/^\d{1,3}(,\d{3})+\.\d{2}$/.test(normalized)) normalized = normalized.replace(/,/g, "");
+    else if (/^\d+,\d{2}$/.test(normalized)) normalized = normalized.replace(",", ".");
+    else normalized = normalized.replace(/,/g, "");
+    const number = Number(normalized);
+    return Number.isFinite(number) ? Math.round(number * 100) : null;
+  };
   const addLine = (name, rawAmount) => {
-    name = cleanName(name);
-    if (!name) return;
-    const normalized = rawAmount.replace(/,(?=\d{2}$)/, ".").replace(/,/g, "");
-    const amount = Math.round(Number(normalized) * 100);
-    if (!Number.isFinite(amount)) return;
+    const amount = parseAmount(rawAmount);
+    name = String(name || "").replace(/[.\s]+$/, "").trim();
+    if (amount == null) return;
     const lower = name.toLowerCase().replace(/[^a-z0-9% ]/g, "").trim();
     if (/^(sub\s?total|subtotal)$/.test(lower)) result.subtotal = amount;
     else if (/\b(tax|hst|gst|vat)\b/.test(lower)) result.tax += amount;
     else if (/\b(tip|gratuity)\b/.test(lower)) result.tip += amount;
     else if (/^(grand\s+)?total$|^amount due$/.test(lower)) result.total = amount;
     else if (/\b(change|cash|visa|mastercard|card|tendered)\b/.test(lower)) return;
-    else if (!/^\d+(?:\s*%|\s*@.*)?$/.test(lower) && !/^\d+[\/\d]+$/.test(lower)) {
+    else if (!name || /^\d+(?:\s*%|\s*@.*)?$/.test(lower) || /^\d+[\/\d]+$/.test(lower)) {
+      result.items.push({ name: "Unidentified item (check name)", amount_cents: amount, claims: new Set() });
+    } else {
       result.items.push({ name, amount_cents: amount, claims: new Set() });
     }
   };
-  let pendingName = "";
   for (const line of lines) {
-    const match = line.match(/^(.*?)\s+\$?(-?\d[\d,]*[.,]\d{2})\s*$/);
-    if (match && cleanName(match[1])) {
-      addLine(match[1], match[2]);
+    // Amounts may appear on their own line, sometimes with a space after the currency symbol.
+    const standalone = line.match(/^\$?\s*(-?\d[\d,]*[.]\d{2})\s*$/);
+    const spacedCurrency = line.match(/^\$\s*(-?\d[\d,]*[.]\d{2})\s*$/);
+    if (standalone || spacedCurrency) {
+      const amountText = (standalone || spacedCurrency)[1];
+      if (pendingName) addLine(pendingName, amountText);
+      else if (pendingQuantity) addLine("Unidentified item (check name)", amountText);
       pendingName = "";
+      pendingQuantity = false;
       continue;
     }
-    if (moneyMatch(line)) {
-      const amount = moneyMatch(line)[1];
-      if (pendingName) addLine(pendingName, amount);
-      pendingName = "";
+    const sameLine = line.match(/^(.*?)\s+\$?(-?\d[\d,]*[.]\d{2})\s*$/);
+    if (sameLine) {
+      const label = sameLine[1].trim();
+      const quantityOnly = /^\d+(?:\s*@\s*\$?[\d,.]+)?$/.test(label);
+      if (quantityOnly) { pendingQuantity = true; pendingName = ""; }
+      else { addLine(label, sameLine[2]); pendingName = ""; pendingQuantity = false; }
       continue;
     }
-    // Quantity/unit-price rows and reference codes are not item names.
-    if (/^\d+(?:\s+@\s*\$?[\d,.]+)?$/.test(line) || /^\d+[\/\d]+$/.test(line) || /^\d+\s*%$/.test(line)) continue;
+    if (/^\d+(?:\s+@\s*\$?[\d,.]+)?$/.test(line) || /^\d+\s*%$/.test(line)) {
+      pendingQuantity = true;
+      continue;
+    }
+    if (/^\d+[\/\d]+$/.test(line)) continue;
     if (/^\$?\s*[\d,.]+$/.test(line)) continue;
     pendingName = line;
   }
