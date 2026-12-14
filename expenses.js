@@ -64,8 +64,6 @@ if (screen) {
     <section style="margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)">
       <h3 style="font-size:19px;margin:0 0 6px">Understand this split</h3>
       <p class="small">Get a plain-language breakdown of the saved expenses, each person's balance, and the suggested transfers. This explanation is calculated from your group's saved data in your browser. Nothing is sent to an AI provider.</p>
-      <label class="small" for="fairshareAiQuestion">Your question</label>
-      <textarea id="fairshareAiQuestion" rows="2" maxlength="600" placeholder="What do these balances mean?" style="display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0 10px"></textarea>
       <button class="btn primary" id="explainFairshare" type="button">Show split breakdown</button>
       <div id="fairshareAiAnswer" class="small" role="status" aria-live="polite" style="margin-top:12px;white-space:pre-wrap"></div>
       <p class="small" style="margin:10px 0 0">This is a calculation-based explanation, not financial advice or a payment. Check the saved item assignments if a balance looks wrong.</p>
