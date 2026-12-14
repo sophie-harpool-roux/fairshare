@@ -236,6 +236,23 @@ select{max-width:100%}.tt select{min-width:170px}
 
 <div class="screen" id="scr-dash">
  <div class="hi"><div><small>Welcome back,</small><h1 id="hiName">Alex</h1></div><button class="btn green" type="button" data-go="scan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg><span>Scan a receipt</span></button></div>
+ <section id="realGroups" class="panel" style="margin-top:22px">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <div><h2 style="font-size:25px">Your groups</h2><p class="small" style="margin:5px 0 0">Create a shared space for a trip, household, or event.</p></div>
+    <button class="btn primary" id="showCreateGroup" type="button">Create a group</button>
+  </div>
+  <form id="createGroupForm" hidden style="margin-top:16px;max-width:520px">
+    <label class="small" for="realGroupName">Group name</label>
+    <input id="realGroupName" type="text" maxlength="60" required placeholder="e.g. Summer house" style="display:block;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:5px 0 12px">
+    <label class="small" for="realGroupKind">What is this group for?</label>
+    <select id="realGroupKind" style="display:block;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:5px 0 12px">
+      <option value="trip">Trip</option><option value="household">Household</option><option value="event">Event or shared plans</option>
+    </select>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="saveRealGroup" type="submit">Create group</button><button class="btn" id="cancelCreateGroup" type="button">Cancel</button></div>
+  </form>
+  <p id="realGroupsStatus" class="small" role="status" aria-live="polite" style="margin:12px 0 0"></p>
+  <div id="realGroupsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:14px"></div>
+</section>
  <div class="stats" id="stats"></div>
  <div class="dgrid"><div><h2>Groups</h2><div class="gcards" id="gcards"></div></div><div><h2>Friends</h2><div class="flist" id="flist"></div></div></div>
  <h2 class="h2b" style="margin-top:36px">Recent activity</h2><div class="act" id="act"></div>
@@ -1093,6 +1110,7 @@ go('dash');
 })();
 </script>
 <script type="module" src="/auth.js"></script>
+<script type="module" src="/groups.js"></script>
 <script>
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
