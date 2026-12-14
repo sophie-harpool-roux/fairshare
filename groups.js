@@ -10,6 +10,8 @@ const list = $("realGroupsList");
 const status = $("realGroupsStatus");
 const showButton = $("showCreateGroup");
 const saveButton = $("saveRealGroup");
+const joinForm = $("joinGroupForm");
+const joinButton = $("joinGroupButton");
 
 function message(text, error = false) {
   status.textContent = text;
@@ -72,11 +74,13 @@ async function loadGroups() {
     meta.style.margin = "0 0 12px";
     const code = el("p", "small", "Invite code: " + group.invite_code);
     code.style.cssText = "margin:0 0 10px;overflow-wrap:anywhere";
-    const copy = el("button", "btn", "Copy invite code");
+    const inviteUrl = new URL("/", window.location.origin);
+    inviteUrl.searchParams.set("invite", group.invite_code);
+    const copy = el("button", "btn", "Copy invite link");
     copy.type = "button";
     copy.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(group.invite_code);
+        await navigator.clipboard.writeText(inviteUrl.toString());
         copy.textContent = "Copied";
       } catch {
         message("Couldn't copy automatically. Select the invite code to copy it.");
@@ -87,6 +91,31 @@ async function loadGroups() {
   });
   message(groups?.length ? "Your groups are saved to your account." : "No groups found.");
 }
+
+
+joinForm?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const invite = $("joinInviteCode").value.trim().toUpperCase();
+  if (!invite) return;
+  joinButton.disabled = true;
+  message("Joining group…");
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) throw userError || new Error("Please sign in before joining a group.");
+    const { error } = await supabase.rpc("join_group_by_invite", { invite });
+    if (error) throw error;
+    $("joinInviteCode").value = "";
+    const url = new URL(window.location.href);
+    url.searchParams.delete("invite");
+    window.history.replaceState({}, "", url);
+    message("You have joined the group.");
+    await loadGroups();
+  } catch (error) {
+    message("Could not join the group: " + error.message, true);
+  } finally {
+    joinButton.disabled = false;
+  }
+});
 
 showButton?.addEventListener("click", () => {
   form.hidden = !form.hidden;
@@ -126,6 +155,8 @@ form?.addEventListener("submit", async event => {
   }
 });
 
+const inviteFromUrl = new URLSearchParams(window.location.search).get("invite");
+if (inviteFromUrl && $("joinInviteCode")) $("joinInviteCode").value = inviteFromUrl.toUpperCase();
 const { data: { session } } = await supabase.auth.getSession();
 if (session?.user) await loadGroups();
 supabase.auth.onAuthStateChange((_event, session) => {
