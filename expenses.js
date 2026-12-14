@@ -1,0 +1,263 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const SUPABASE_URL = "https://ghoazlvswjocuhzfbkzi.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_vZikcjQp1nI1iMMt09MG6A_aHGMXsNL";
+const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const $ = id => document.getElementById(id);
+
+const screen = $("scr-trip");
+if (screen) {
+  // Keep the prototype available in the source, but don't show fake data in the live trip screen.
+  ["tripH"].forEach(id => { const node = $(id); if (node) node.textContent = "Group expenses"; });
+  const oldGroup = screen.querySelector("[data-grp]");
+  if (oldGroup) oldGroup.hidden = true;
+  ["tripA", "tripB", "tripExp", "tripSet"].forEach(id => { const node = $(id); if (node) node.hidden = true; });
+
+  const panel = document.createElement("section");
+  panel.className = "panel";
+  panel.innerHTML = `
+    <h2>Expenses</h2>
+    <p class="sub">Add an expense to a group and choose who shares it. Saved expenses stay with the group.</p>
+    <label class="small" for="realExpenseGroup">Group</label>
+    <select id="realExpenseGroup" style="display:block;width:100%;max-width:440px;padding:10px;border:1px solid var(--line);border-radius:10px;margin:5px 0 14px"></select>
+    <form id="realExpenseForm">
+      <div class="hgrid">
+        <label>What was it?<input id="realExpenseTitle" type="text" maxlength="100" required placeholder="Dinner, groceries, boat rental"></label>
+        <label>Amount ($)<input id="realExpenseAmount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label>
+        <label>Paid by<select id="realExpensePayer" required></select></label>
+      </div>
+      <div style="margin-top:14px">
+        <div class="small" style="font-weight:600">Who should share this expense?</div>
+        <div id="realExpenseMembers" class="chips" style="margin-top:8px"></div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px">
+        <button class="btn primary" id="realExpenseSave" type="submit">Save expense</button>
+        <span id="realExpenseStatus" class="small" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+    <div style="border-top:1px solid var(--line);margin-top:22px;padding-top:16px">
+      <h3 style="font-size:20px">Saved expenses</h3>
+      <div id="realExpenseList" style="margin-top:10px"></div>
+    </div>`;
+  const before = screen.querySelector(".sub2");
+  screen.insertBefore(panel, before || screen.firstChild);
+}
+
+const groupSelect = $("realExpenseGroup");
+const payerSelect = $("realExpensePayer");
+const memberBox = $("realExpenseMembers");
+const listBox = $("realExpenseList");
+const statusBox = $("realExpenseStatus");
+const saveButton = $("realExpenseSave");
+let groups = [];
+let members = [];
+let selectedMembers = new Set();
+let currentUser = null;
+
+function say(text, error = false) {
+  if (!statusBox) return;
+  statusBox.textContent = text;
+  statusBox.style.color = error ? "var(--bad)" : "var(--muted)";
+}
+function money(cents) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format((cents || 0) / 100);
+}
+function displayName(profile, id) {
+  return profile?.display_name || (id === currentUser?.id ? "You" : "Group member");
+}
+function option(select, value, label) {
+  const node = document.createElement("option");
+  node.value = value;
+  node.textContent = label;
+  select.append(node);
+}
+async function loadGroups() {
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError) throw userError;
+  if (!user) return;
+  currentUser = user;
+  const { data: memberships, error } = await supabase
+    .from("group_members").select("group_id").eq("user_id", user.id);
+  if (error) throw error;
+  const ids = [...new Set((memberships || []).map(row => row.group_id))];
+  const { data: rows, error: groupsError } = ids.length
+    ? await supabase.from("groups").select("id,name,kind").in("id", ids).order("created_at", { ascending: false })
+    : { data: [], error: null };
+  if (groupsError) throw groupsError;
+  groups = rows || [];
+  groupSelect.replaceChildren();
+  if (!groups.length) {
+    option(groupSelect, "", "Create or join a group first");
+    groupSelect.disabled = true;
+    say("Create or join a group on your dashboard before adding expenses.", true);
+    listBox.textContent = "";
+    return;
+  }
+  groupSelect.disabled = false;
+  groups.forEach(group => option(groupSelect, group.id, group.name));
+  await loadMembersAndExpenses();
+}
+async function loadMembersAndExpenses() {
+  const groupId = groupSelect.value;
+  if (!groupId) return;
+  say("Loading group members…");
+  const { data: rows, error } = await supabase
+    .from("group_members").select("user_id").eq("group_id", groupId);
+  if (error) throw error;
+  const ids = [...new Set((rows || []).map(row => row.user_id))];
+  const { data: profiles, error: profileError } = ids.length
+    ? await supabase.from("profiles").select("id,display_name").in("id", ids)
+    : { data: [], error: null };
+  if (profileError) throw new Error("Couldn't read group member names. Check the profiles table's SELECT policy: " + profileError.message);
+  const byId = new Map((profiles || []).map(profile => [profile.id, profile]));
+  members = ids.map(id => ({ id, name: displayName(byId.get(id), id) }));
+  selectedMembers = new Set(ids);
+  renderMembers();
+  renderPayers();
+  await loadExpenses();
+  say("");
+}
+function renderMembers() {
+  memberBox.replaceChildren();
+  members.forEach(member => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chip";
+    button.textContent = member.name;
+    button.setAttribute("aria-pressed", String(selectedMembers.has(member.id)));
+    button.addEventListener("click", () => {
+      if (selectedMembers.has(member.id)) selectedMembers.delete(member.id);
+      else selectedMembers.add(member.id);
+      button.setAttribute("aria-pressed", String(selectedMembers.has(member.id)));
+    });
+    memberBox.append(button);
+  });
+}
+function renderPayers() {
+  payerSelect.replaceChildren();
+  members.forEach(member => option(payerSelect, member.id, member.name));
+}
+async function loadExpenses() {
+  listBox.textContent = "Loading expenses…";
+  const { data: expenses, error } = await supabase
+    .from("expenses")
+    .select("id,title,total_cents,paid_by,status,created_at")
+    .eq("group_id", groupSelect.value)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  listBox.replaceChildren();
+  if (!expenses?.length) {
+    const empty = document.createElement("p");
+    empty.className = "small";
+    empty.textContent = "No saved expenses in this group yet.";
+    listBox.append(empty);
+    return;
+  }
+  const ids = expenses.map(expense => expense.id);
+  const { data: items, error: itemError } = await supabase
+    .from("expense_items").select("id,expense_id,name,amount_cents").in("expense_id", ids);
+  if (itemError) throw itemError;
+  const itemIds = (items || []).map(item => item.id);
+  const { data: claims, error: claimError } = itemIds.length
+    ? await supabase.from("item_claims").select("item_id,user_id").in("item_id", itemIds)
+    : { data: [], error: null };
+  if (claimError) throw claimError;
+  const memberNames = new Map(members.map(member => [member.id, member.name]));
+  const claimsByItem = new Map();
+  (claims || []).forEach(claim => {
+    if (!claimsByItem.has(claim.item_id)) claimsByItem.set(claim.item_id, []);
+    claimsByItem.get(claim.item_id).push(memberNames.get(claim.user_id) || "Group member");
+  });
+  const itemsByExpense = new Map();
+  (items || []).forEach(item => {
+    if (!itemsByExpense.has(item.expense_id)) itemsByExpense.set(item.expense_id, []);
+    itemsByExpense.get(item.expense_id).push(item);
+  });
+  expenses.forEach(expense => {
+    const card = document.createElement("article");
+    card.style.cssText = "padding:12px 0;border-top:1px solid var(--line)";
+    const top = document.createElement("div");
+    top.style.cssText = "display:flex;justify-content:space-between;gap:12px;font-weight:600";
+    const title = document.createElement("span");
+    title.textContent = expense.title;
+    const amount = document.createElement("span");
+    amount.textContent = money(expense.total_cents);
+    top.append(title, amount);
+    const meta = document.createElement("p");
+    meta.className = "small";
+    meta.style.margin = "4px 0";
+    const payer = memberNames.get(expense.paid_by) || "Payer not listed";
+    const itemNames = (itemsByExpense.get(expense.id) || []).flatMap(item => claimsByItem.get(item.id) || []);
+    meta.textContent = "Paid by " + payer + (itemNames.length ? " · Shared by " + [...new Set(itemNames)].join(", ") : "") + " · " + new Date(expense.created_at).toLocaleDateString();
+    card.append(top, meta);
+    listBox.append(card);
+  });
+}
+$("realExpenseGroup")?.addEventListener("change", () => loadMembersAndExpenses().catch(error => say(error.message, true)));
+$("realExpenseForm")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!currentUser || !groupSelect.value) return;
+  const title = $("realExpenseTitle").value.trim();
+  const amount = Number($("realExpenseAmount").value);
+  const amountCents = Math.round(amount * 100);
+  const payerId = payerSelect.value;
+  const claimIds = [...selectedMembers];
+  if (!title || !Number.isFinite(amount) || amountCents <= 0) return say("Enter a name and an amount above $0.", true);
+  if (!payerId) return say("Choose who paid.", true);
+  if (!claimIds.length) return say("Choose at least one person to share this expense.", true);
+  saveButton.disabled = true;
+  say("Saving expense…");
+  let expenseId = null;
+  try {
+    const { data: expense, error } = await supabase.from("expenses").insert({
+      group_id: groupSelect.value,
+      created_by: currentUser.id,
+      paid_by: payerId,
+      title,
+      subtotal_cents: amountCents,
+      total_cents: amountCents
+    }).select("id").single();
+    if (error) throw error;
+    expenseId = expense.id;
+    const { data: item, error: itemError } = await supabase.from("expense_items").insert({
+      expense_id: expenseId,
+      name: title,
+      amount_cents: amountCents,
+      quantity: 1,
+      sort_order: 0,
+      tags: [],
+      is_unclassified: false
+    }).select("id").single();
+    if (itemError) throw itemError;
+    const { error: claimError } = await supabase.from("item_claims").insert(
+      claimIds.map(userId => ({ item_id: item.id, user_id: userId, share_weight: 1 }))
+    );
+    if (claimError) throw claimError;
+    $("realExpenseTitle").value = "";
+    $("realExpenseAmount").value = "";
+    await loadExpenses();
+    say("Expense saved.");
+  } catch (error) {
+    if (expenseId) {
+      await supabase.from("expenses").delete().eq("id", expenseId);
+    }
+    say("Couldn't save the expense: " + error.message, true);
+  } finally {
+    saveButton.disabled = false;
+  }
+});
+
+supabase.auth.onAuthStateChange((_event, session) => {
+  if (session?.user) loadGroups().catch(error => say("Couldn't load expenses: " + error.message, true));
+  else {
+    groups = [];
+    members = [];
+    groupSelect?.replaceChildren();
+    listBox?.replaceChildren();
+  }
+});
+const { data: { session } } = await supabase.auth.getSession();
+if (session?.user) {
+  try { await loadGroups(); }
+  catch (error) { say("Couldn't load expenses: " + error.message, true); }
+}
