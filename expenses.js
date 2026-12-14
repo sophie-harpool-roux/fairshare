@@ -78,6 +78,9 @@ if (screen) {
 }
 
 const groupSelect = $("realExpenseGroup");
+groupSelect?.addEventListener("change", () => {
+  loadMembersAndExpenses().catch(error => say("Couldn't switch groups: " + error.message, true));
+});
 const payerSelect = $("realExpensePayer");
 const memberBox = $("realExpenseMembers");
 const listBox = $("realExpenseList");
