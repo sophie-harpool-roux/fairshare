@@ -70,7 +70,15 @@ async function loadGroups() {
     card.style.cssText = "border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:16px;cursor:pointer";
     card.setAttribute("role", "button");
     card.tabIndex = 0;
-    const openGroup = () => window.dispatchEvent(new CustomEvent("fairshare:open-group", { detail: { groupId: group.id } }));
+    const openGroup = () => {
+      // Navigate here, in the same module that owns the clickable group card.
+      // This makes the screen change independent of the expenses module event listener.
+      document.querySelectorAll(".screen").forEach(node => { node.hidden = node.id !== "scr-trip"; });
+      const expenseScreen = document.getElementById("scr-trip");
+      if (expenseScreen) expenseScreen.hidden = false;
+      window.scrollTo(0, 0);
+      window.dispatchEvent(new CustomEvent("fairshare:open-group", { detail: { groupId: group.id } }));
+    };
     card.addEventListener("click", openGroup);
     card.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openGroup(); } });
     const title = el("h3", "", group.name);
