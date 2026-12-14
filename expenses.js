@@ -285,12 +285,21 @@ $("realExpenseTabBalances")?.addEventListener("click", () => showExpenseView("ba
 window.addEventListener("fairshare:open-group", async event => {
   const groupId = event.detail?.groupId;
   if (!groupId || !groupSelect) return;
-  groupSelect.value = groupId;
-  if (groupSelect.value !== groupId) return say("That group is not available in your account. Refresh and try again.", true);
-  window.go?.("trip");
-  showExpenseView("list");
-  try { await loadMembersAndExpenses(); }
-  catch (error) { say("Could not open this group: " + error.message, true); }
+  try {
+    // The dashboard and expense modules load independently. Make sure the
+    // expense dropdown has finished loading before selecting the clicked group.
+    await loadGroups();
+    groupSelect.value = groupId;
+    if (groupSelect.value !== groupId) {
+      say("That group is not available in your account. Refresh and try again.", true);
+      return;
+    }
+    window.go("trip");
+    showExpenseView("list");
+    await loadMembersAndExpenses();
+  } catch (error) {
+    say("Could not open this group: " + error.message, true);
+  }
 });
 $("realExpenseGroup")?.addEventListener("change", () => loadMembersAndExpenses().catch(error => say(error.message, true)));
 $("realExpenseForm")?.addEventListener("submit", async event => {
