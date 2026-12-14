@@ -1,4 +1,4 @@
-const CACHE = 'fairshare-shell-v3';
+const CACHE = 'fairshare-shell-v4';
 const CORE = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.svg', '/icons/icon-512.svg'];
 
 self.addEventListener('install', event => {

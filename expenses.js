@@ -20,9 +20,15 @@ if (screen) {
     <p class="sub">Add an expense to a group and choose who shares it. Saved expenses stay with the group.</p>
     <label class="small" for="realExpenseGroup">Group</label>
     <select id="realExpenseGroup" style="display:block;width:100%;max-width:440px;padding:10px;border:1px solid var(--line);border-radius:10px;margin:5px 0 14px"></select>
+    <section style="margin:12px 0 18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)">
+      <h3 style="font-size:18px">My sharing preferences</h3>
+      <p class="small">Fairshare uses these preferences to suggest who should be excluded from matching receipt items. You can always change every suggestion before saving.</p>
+      <div id="dietPreferenceOptions" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
+      <div id="dietPreferenceStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
+    </section>
     <form id="realExpenseForm">
       <h3 style="margin:12px 0 6px">Scan a receipt</h3>
-      <p class="small">Upload a receipt photo. Fairshare will read the lines, then everyone can claim what they had.</p>
+      <p class="small">Upload a receipt photo and Fairshare will read it locally in your browser. The image is not sent to an AI provider. Review the extracted items before saving.</p>
       <label class="small" for="receiptPhoto">Receipt photo</label>
       <input id="receiptPhoto" type="file" accept="image/*" capture="environment" style="display:block;margin:6px 0 12px">
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -34,7 +40,7 @@ if (screen) {
       <div id="receiptReadStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
       <div id="receiptReview" hidden style="margin-top:18px">
         <h3 style="font-size:20px">Review receipt items</h3>
-        <p class="small">Check the names and prices. Tap the people who shared each item.</p>
+        <p class="small">Check the names and prices. Fairshare preselects people based on saved preferences, then you can adjust every item. Preference matches are shown beside names.</p>
         <label style="display:block;margin-top:12px">Expense name<input id="receiptTitle" type="text" maxlength="100" required placeholder="Dinner at Harbor Table" style="display:block;width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;margin-top:4px"></label>
         <div id="receiptItems" style="margin-top:12px"></div>
         <button class="btn" id="addReceiptItem" type="button" style="margin-top:8px">Add item</button>
@@ -54,7 +60,14 @@ if (screen) {
       <button class="btn" type="button" id="realExpenseTabBalances" aria-pressed="false">Who owes what</button>
     </div>
     <div id="realExpenseListView" style="margin-top:12px"><h3 style="font-size:20px">Saved expenses</h3><div id="realExpenseList" style="margin-top:10px"></div></div>
-    <div id="realExpenseBalanceView" hidden style="margin-top:12px"><h3 style="font-size:20px">Group balances</h3><p class="sub">Each person’s shares are compared with what they paid. Suggested payments bring everyone even.</p><div id="realExpenseBalanceSummary" style="margin-top:12px"></div><div id="realExpenseSettlements" style="margin-top:16px"></div></div>`;
+    <div id="realExpenseBalanceView" hidden style="margin-top:12px"><h3 style="font-size:20px">Group balances</h3><p class="sub">Each person’s shares are compared with what they paid. Suggested payments bring everyone even.</p><div id="realExpenseBalanceSummary" style="margin-top:12px"></div><div id="realExpenseSettlements" style="margin-top:16px"></div></div>
+    <section style="margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)">
+      <h3 style="font-size:19px;margin:0 0 6px">Understand this split</h3>
+      <p class="small">Get a plain-language breakdown of the saved expenses, each person's balance, and the suggested transfers. This explanation is calculated from your group's saved data in your browser. Nothing is sent to an AI provider.</p>
+      <button class="btn primary" id="explainFairshare" type="button">Show split breakdown</button>
+      <div id="fairshareAiAnswer" class="small" role="status" aria-live="polite" style="margin-top:12px;white-space:pre-wrap"></div>
+      <p class="small" style="margin:10px 0 0">This is a calculation-based explanation, not financial advice or a payment. Check the saved item assignments if a balance looks wrong.</p>
+    </section>`;
   // This screen previously contained the prototype trip/event flow.
   // Replace that entire legacy layout so only the real group-expenses UI remains.
   const narrow = screen.querySelector(".narrow");
@@ -63,6 +76,9 @@ if (screen) {
 }
 
 const groupSelect = $("realExpenseGroup");
+groupSelect?.addEventListener("change", () => {
+  loadMembersAndExpenses().catch(error => say("Couldn't switch groups: " + error.message, true));
+});
 const payerSelect = $("realExpensePayer");
 const memberBox = $("realExpenseMembers");
 const listBox = $("realExpenseList");
@@ -74,6 +90,7 @@ let groups = [];
 let members = [];
 let selectedMembers = new Set();
 let currentUser = null;
+let currentBalanceContext = null;
 
 function say(text, error = false) {
   if (!statusBox) return;
@@ -119,6 +136,8 @@ async function loadGroups() {
   await loadMembersAndExpenses();
 }
 async function loadMembersAndExpenses() {
+  currentBalanceContext = null;
+  if ($("fairshareAiAnswer")) $("fairshareAiAnswer").textContent = "";
   const groupId = groupSelect.value;
   if (!groupId) return;
   say("Loading group members…");
@@ -127,14 +146,15 @@ async function loadMembersAndExpenses() {
   if (error) throw error;
   const ids = [...new Set((rows || []).map(row => row.user_id))];
   const { data: profiles, error: profileError } = ids.length
-    ? await supabase.from("profiles").select("id,display_name").in("id", ids)
+    ? await supabase.from("profiles").select("id,display_name,dietary_preferences").in("id", ids)
     : { data: [], error: null };
   if (profileError) throw new Error("Couldn't read group member names. Check the profiles table's SELECT policy: " + profileError.message);
   const byId = new Map((profiles || []).map(profile => [profile.id, profile]));
-  members = ids.map(id => ({ id, name: displayName(byId.get(id), id) }));
+  members = ids.map(id => ({ id, name: displayName(byId.get(id), id), preferences: new Set(byId.get(id)?.dietary_preferences || []) }));
   selectedMembers = new Set(ids);
   renderMembers();
   renderPayers();
+  renderDietPreferenceControls();
   await loadExpenses();
   say("");
 }
@@ -179,6 +199,7 @@ function renderPayers() {
   members.forEach(member => option(payerSelect, member.id, member.name));
 }
 async function loadExpenses() {
+  currentBalanceContext = null;
   listBox.textContent = "Loading expenses…";
   const { data: expenses, error } = await supabase
     .from("expenses")
@@ -192,6 +213,7 @@ async function loadExpenses() {
     empty.className = "small";
     empty.textContent = "No saved expenses in this group yet.";
     listBox.append(empty);
+    renderBalances([], [], []);
     return;
   }
   const ids = expenses.map(expense => expense.id);
@@ -315,6 +337,26 @@ function renderBalances(expenses, items, claims) {
     if (!debtors[d].cents) d++;
     if (!creditors[c].cents) c++;
   }
+  currentBalanceContext = {
+    groupName: groupSelect.selectedOptions[0]?.textContent || "Current group",
+    currency: "USD",
+    expenses: expenses.map(expense => ({
+      title: expense.title,
+      total_cents: Number(expense.total_cents || 0),
+      paid_by: names.get(expense.paid_by) || "Group member",
+      items: (itemsByExpense.get(expense.id) || []).map(item => ({
+        name: item.name,
+        amount_cents: Number(item.amount_cents || 0),
+        shared_by: (claimsByItem.get(item.id) || []).map(claim => names.get(claim.user_id) || "Group member")
+      }))
+    })),
+    balances: rows.map(row => ({person: row.name, net_cents: row.cents})),
+    suggestedPayments: transfers.map(transfer => ({
+      from: names.get(transfer.from) || "Group member",
+      to: names.get(transfer.to) || "Group member",
+      amount_cents: transfer.cents
+    }))
+  };
   settlementBox.replaceChildren();
   const heading = document.createElement("h3"); heading.style.fontSize = "18px"; heading.textContent = "Suggested payments"; settlementBox.append(heading);
   if (!transfers.length) {
@@ -340,6 +382,43 @@ function showExpenseView(view) {
 }
 $("realExpenseTabList")?.addEventListener("click", () => showExpenseView("list"));
 $("realExpenseTabBalances")?.addEventListener("click", () => showExpenseView("balances"));
+
+$("explainFairshare")?.addEventListener("click", () => {
+  const answer = $("fairshareAiAnswer");
+  const snapshot = currentBalanceContext;
+  if (!currentUser) { answer.textContent = "Sign in to view this group's split."; return; }
+  if (!snapshot?.expenses?.length) { answer.textContent = "Add and save an expense before viewing the breakdown."; return; }
+
+  const lines = [];
+  lines.push("How the balances are calculated");
+  lines.push("Fairshare adds each person's payments, then subtracts the value of the items assigned to them. A positive balance means they should receive money back. A negative balance means they owe money.");
+  lines.push("");
+  lines.push("Group: " + snapshot.groupName);
+  lines.push("Saved expenses: " + snapshot.expenses.length);
+  lines.push("");
+  lines.push("Balances");
+  snapshot.balances.forEach(person => {
+    const amount = money(Math.abs(person.net_cents));
+    const result = person.net_cents > 0 ? "should receive " + amount : person.net_cents < 0 ? "owes " + amount : "is settled";
+    lines.push(person.person + " " + result);
+  });
+
+  if (snapshot.suggestedPayments?.length) {
+    lines.push("");
+    lines.push("Suggested transfers");
+    snapshot.suggestedPayments.forEach(payment => {
+      lines.push(payment.from + " pays " + payment.to + " " + money(payment.amount_cents));
+    });
+    lines.push("These transfers are suggestions only. Fairshare does not move money.");
+  } else {
+    lines.push("");
+    lines.push("No transfers are needed based on the current saved balances.");
+  }
+
+  lines.push("");
+  lines.push("To check a balance, open each saved expense and review who is assigned to each item. Tax and tip are allocated according to the saved item claims.");
+  answer.textContent = lines.join("\\n");
+});
 window.addEventListener("fairshare:open-group", async event => {
   const groupId = event.detail?.groupId;
   if (!groupId || !groupSelect) return;
@@ -498,6 +577,73 @@ function receiptPeopleWeights() {
   });
   return weights;
 }
+const DIETARY_OPTIONS = [
+  {id:"vegetarian",label:"Vegetarian"},
+  {id:"vegan",label:"Vegan"},
+  {id:"halal",label:"Halal"},
+  {id:"dairy_free",label:"Dairy-free"},
+  {id:"gluten_free",label:"Gluten-free"},
+  {id:"nut_free",label:"Nut-free"},
+  {id:"no_pork",label:"No pork"},
+  {id:"no_alcohol",label:"No alcohol"}
+];
+function preferenceConflict(itemName, preferences) {
+  const name = String(itemName || "").toLowerCase();
+  const rules = {
+    meat: /\b(chicken|beef|steak|pork|bacon|ham|sausage|burger|turkey|lamb|brisket|pepperoni|meatball|ribs?|wings?|salami|prosciutto|hot dog|bratwurst|veal|duck|chorizo|carnitas|pulled pork)\b/i,
+    seafood: /\b(shrimp|prawn|crab|lobster|fish|salmon|tuna|cod|anchov|sardine|clam|mussel|oyster|scallop|seafood)\b/i,
+    dairy: /\b(milk|cheese|butter|cream|yogurt|yoghurt|whey|casein|ice cream)\b/i,
+    egg: /\b(egg|eggs|omelet|omelette|mayo|mayonnaise)\b/i,
+    gluten: /\b(wheat|bread|pasta|noodle|flour|crouton|tortilla|barley|rye)\b/i,
+    nuts: /\b(almond|cashew|walnut|pecan|pistachio|peanut|hazelnut|nut butter)\b/i,
+    alcohol: /\b(beer|wine|vodka|rum|whiskey|whisky|tequila|gin|brandy|liqueur|cocktail)\b/i,
+    pork: /\b(pork|bacon|ham|prosciutto|pepperoni|sausage|chorizo|lard)\b/i
+  };
+  const conflicts = [];
+  if (preferences.has("vegetarian") && (rules.meat.test(name) || rules.seafood.test(name))) conflicts.push("vegetarian");
+  if (preferences.has("vegan") && (rules.meat.test(name) || rules.seafood.test(name) || rules.dairy.test(name) || rules.egg.test(name))) conflicts.push("vegan");
+  if (preferences.has("dairy_free") && rules.dairy.test(name)) conflicts.push("dairy-free");
+  if (preferences.has("gluten_free") && rules.gluten.test(name)) conflicts.push("gluten-free");
+  if (preferences.has("nut_free") && rules.nuts.test(name)) conflicts.push("nut-free");
+  if (preferences.has("no_pork") && rules.pork.test(name)) conflicts.push("no pork");
+  if ((preferences.has("no_alcohol") || preferences.has("halal")) && rules.alcohol.test(name)) conflicts.push("no alcohol");
+  if (preferences.has("halal") && rules.pork.test(name)) conflicts.push("halal");
+  return [...new Set(conflicts)];
+}
+function renderDietPreferenceControls() {
+  const box = $("dietPreferenceOptions");
+  const status = $("dietPreferenceStatus");
+  if (!box || !currentUser) return;
+  box.replaceChildren();
+  const me = members.find(member => member.id === currentUser.id);
+  const selected = me?.preferences || new Set();
+  DIETARY_OPTIONS.forEach(pref => {
+    const label = document.createElement("label");
+    label.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:14px";
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.checked = selected.has(pref.id);
+    input.addEventListener("change", async () => {
+      const next = new Set(me?.preferences || []);
+      if (input.checked) next.add(pref.id); else next.delete(pref.id);
+      input.disabled = true;
+      if (status) status.textContent = "Saving your preferences…";
+      try {
+        const { error } = await supabase.from("profiles").update({dietary_preferences:[...next]}).eq("id", currentUser.id);
+        if (error) throw error;
+        if (me) me.preferences = next;
+        if (input.checked) receiptDraft.forEach(item => { if (preferenceConflict(item.name, next).length) item.claims.delete(currentUser.id); });
+        if (status) status.textContent = next.size ? "Saved. Matching items will be suggested as excluded for you." : "Saved. No dietary preferences are active.";
+        if (receiptDraft.length) renderReceiptDraft();
+      } catch (error) {
+        input.checked = !input.checked;
+        if (status) status.textContent = "Couldn't save preferences: " + error.message;
+      } finally { input.disabled = false; }
+    });
+    label.append(input, document.createTextNode(pref.label));
+    box.append(label);
+  });
+  if (status && !status.textContent) status.textContent = selected.size ? "Your preferences are saved to your profile." : "No preferences saved yet.";
+}
 function renderReceiptDraft() {
   receiptItemsBox.replaceChildren();
   receiptDraft.forEach((item, index) => {
@@ -509,6 +655,11 @@ function renderReceiptDraft() {
     name.type = "text"; name.value = item.name; name.maxLength = 100; name.setAttribute("aria-label","Item name");
     name.style.cssText = "min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px";
     name.addEventListener("input", () => item.name = name.value);
+    name.addEventListener("change", () => {
+      item.name = name.value;
+      members.forEach(member => { if (preferenceConflict(item.name, member.preferences || new Set()).length) item.claims.delete(member.id); });
+      renderReceiptDraft();
+    });
     const price = document.createElement("input");
     price.type = "number"; price.min = "-99999"; price.step = "0.01"; price.value = formatDollars(item.amount_cents); price.setAttribute("aria-label","Item price");
     price.style.cssText = "min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px";
@@ -522,11 +673,13 @@ function renderReceiptDraft() {
     members.forEach(member => {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.textContent = member.name;
+      const conflicts = preferenceConflict(item.name, member.preferences || new Set());
+      chip.textContent = member.name + (conflicts.length ? " · " + conflicts.join(", ") : "");
+      chip.title = conflicts.length ? "Preference match: " + conflicts.join(", ") + ". Tap to override if this person should share it." : "Tap to change who shares this item.";
       const paint = () => {
         const on = item.claims.has(member.id);
         chip.setAttribute("aria-pressed",String(on));
-        chip.style.cssText = "padding:7px 12px;border-radius:999px;border:2px solid "+(on?"#245b3c":"#8b8175")+";background:"+(on?"#245b3c":"#fff")+";color:"+(on?"#fff":"#29251f")+";font:600 14px system-ui;cursor:pointer";
+        chip.style.cssText = "padding:7px 12px;border-radius:999px;border:2px solid "+(on?"#245b3c":conflicts.length?"#b7791f":"#8b8175")+";background:"+(on?"#245b3c":"#fff")+";color:"+(on?"#fff":conflicts.length?"#80520b":"#29251f")+";font:600 14px system-ui;cursor:pointer";
       };
       paint();
       chip.addEventListener("click",() => { if(item.claims.has(member.id)) item.claims.delete(member.id); else item.claims.add(member.id); paint(); updateReceiptTotal(); });
@@ -552,7 +705,10 @@ function updateReceiptTotal() {
 function applyParsedReceipt(parsed) {
   receiptExpectedSubtotal = parsed.subtotal;
   receiptExpectedTotal = parsed.total;
-  receiptDraft = parsed.items.map(item => ({...item,claims:new Set()}));
+  receiptDraft = parsed.items.map(item => ({
+    ...item,
+    claims: new Set(members.filter(member => !preferenceConflict(item.name, member.preferences || new Set()).length).map(member => member.id))
+  }));
   $("receiptTax").value = formatDollars(parsed.tax);
   $("receiptTip").value = formatDollars(parsed.tip);
   $("receiptTitle").value = groupSelect.selectedOptions[0]?.textContent ? "Receipt · " + groupSelect.selectedOptions[0].textContent : "Receipt";
@@ -587,9 +743,10 @@ $("readReceiptPhoto")?.addEventListener("click",async () => {
       const parsed = parseReceiptLines(result.data.text || "");
       if (!parsed.items.length) throw new Error("I couldn't find item prices. Try a clearer photo or paste the receipt text.");
       applyParsedReceipt(parsed);
+      receiptStatus.textContent = "Local text recognition created a draft. Review every item, amount, tax, tip, and assignment before saving. Your photo was processed in this browser.";
     } finally { await worker.terminate(); }
-  } catch (error) {
-    receiptStatus.textContent = "Couldn't read the photo: " + error.message + " You can paste the receipt text instead.";
+  } catch (ocrError) {
+    receiptStatus.textContent = "Couldn't read the photo locally: " + ocrError.message + " You can paste the receipt text instead.";
   } finally { button.disabled = false; }
 });
 $("parseReceiptText")?.addEventListener("click",() => {
