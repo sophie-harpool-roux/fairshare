@@ -1,6 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const SUPABASE_URL = "https://ghoazlyswjocuhzfbkzi.supabase.co";
+const SUPABASE_URL = "https://ghoazlvswjocuhzfbkzi.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_vZikcjQp1nI1iMMt09MG6A_aHGMXsNL";
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const gate = document.getElementById("authGate");
