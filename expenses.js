@@ -28,7 +28,7 @@ if (screen) {
     </section>
     <form id="realExpenseForm">
       <h3 style="margin:12px 0 6px">Scan a receipt</h3>
-      <p class="small">Upload a receipt photo. Fairshare will read the lines, then everyone can claim what they had.</p>
+      <p class="small">Upload a receipt photo. When AI extraction is enabled, the image is sent to Anthropic Claude to read the receipt. Use test receipts and remove payment-card details.</p>
       <label class="small" for="receiptPhoto">Receipt photo</label>
       <input id="receiptPhoto" type="file" accept="image/*" capture="environment" style="display:block;margin:6px 0 12px">
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -63,7 +63,7 @@ if (screen) {
     <div id="realExpenseBalanceView" hidden style="margin-top:12px"><h3 style="font-size:20px">Group balances</h3><p class="sub">Each person’s shares are compared with what they paid. Suggested payments bring everyone even.</p><div id="realExpenseBalanceSummary" style="margin-top:12px"></div><div id="realExpenseSettlements" style="margin-top:16px"></div></div>
     <section style="margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)">
       <h3 style="font-size:19px;margin:0 0 6px">AI explanation</h3>
-      <p class="small">Ask a question about this group’s expenses, balances, or suggested payments. Fairshare sends the current split summary for an explanation. Review the saved items and claims before acting on any suggestion.</p>
+      <p class="small">Ask a question about this group’s expenses, balances, or suggested payments. The current split summary, including member names and item details, is sent to Anthropic Claude. Review the saved items and claims before acting on any suggestion.</p>
       <label class="small" for="fairshareAiQuestion">Your question</label>
       <textarea id="fairshareAiQuestion" rows="2" maxlength="600" placeholder="Why does Alex owe more? How could we settle these balances?" style="display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0 10px"></textarea>
       <button class="btn primary" id="explainFairshare" type="button">Explain this split</button>
@@ -135,6 +135,8 @@ async function loadGroups() {
   await loadMembersAndExpenses();
 }
 async function loadMembersAndExpenses() {
+  currentBalanceContext = null;
+  if ($("fairshareAiAnswer")) $("fairshareAiAnswer").textContent = "";
   const groupId = groupSelect.value;
   if (!groupId) return;
   say("Loading group members…");
@@ -196,6 +198,7 @@ function renderPayers() {
   members.forEach(member => option(payerSelect, member.id, member.name));
 }
 async function loadExpenses() {
+  currentBalanceContext = null;
   listBox.textContent = "Loading expenses…";
   const { data: expenses, error } = await supabase
     .from("expenses")
@@ -209,6 +212,7 @@ async function loadExpenses() {
     empty.className = "small";
     empty.textContent = "No saved expenses in this group yet.";
     listBox.append(empty);
+    renderBalances([], [], []);
     return;
   }
   const ids = expenses.map(expense => expense.id);
