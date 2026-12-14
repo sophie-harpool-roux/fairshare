@@ -30,11 +30,7 @@ The browser contains only the Supabase project URL and publishable key. No paid 
 2. Configure Supabase Auth Site URL and Redirect URLs for the deployed HTTPS domain.
 3. No third-party AI API key or Edge Function deployment is required for the current workflow.
 
-   ```sh
-   ```
 
-   ```sh
-   ```
 
 ## Important safeguards and limitations
 
