@@ -45,6 +45,7 @@ if (screen) {
         </div>
         <p class="small" style="margin-top:10px">Tax and tip are split proportionally based on each person's claimed items.</p>
         <div id="receiptTotal" style="font-weight:700;margin-top:10px"></div>
+        <div id="realExpenseStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
         <button class="btn primary" id="realExpenseSave" type="submit" style="margin-top:14px">Save itemized expense</button>
       </div>
     </form>
@@ -631,7 +632,7 @@ $("realExpenseForm")?.addEventListener("submit",async event => {
     }));
     if (taxCents > 0) rows.push({expense_id:expenseId,name:"Tax",amount_cents:taxCents,quantity:1,sort_order:rows.length,tags:[],is_unclassified:false});
     if (tipCents > 0) rows.push({expense_id:expenseId,name:"Tip",amount_cents:tipCents,quantity:1,sort_order:rows.length,tags:[],is_unclassified:false});
-    const { data: savedItems, error: itemError } = await supabase.from("expense_items").insert(rows).select("id,name");
+    const { data: savedItems, error: itemError } = await supabase.from("expense_items").insert(rows).select("id,name,sort_order").order("sort_order", { ascending: true });
     if (itemError) throw itemError;
     const itemByNameIndex = [...(savedItems || [])].sort((a,b) => Number(a.sort_order) - Number(b.sort_order));
     const claimsToInsert = [];
