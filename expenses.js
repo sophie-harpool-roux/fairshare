@@ -21,18 +21,31 @@ if (screen) {
     <label class="small" for="realExpenseGroup">Group</label>
     <select id="realExpenseGroup" style="display:block;width:100%;max-width:440px;padding:10px;border:1px solid var(--line);border-radius:10px;margin:5px 0 14px"></select>
     <form id="realExpenseForm">
-      <div class="hgrid">
-        <label>What was it?<input id="realExpenseTitle" type="text" maxlength="100" required placeholder="Dinner, groceries, boat rental"></label>
-        <label>Amount ($)<input id="realExpenseAmount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label>
-        <label>Paid by<select id="realExpensePayer" required></select></label>
+      <h3 style="margin:12px 0 6px">Scan a receipt</h3>
+      <p class="small">Upload a receipt photo. Fairshare will read the lines, then everyone can claim what they had.</p>
+      <label class="small" for="receiptPhoto">Receipt photo</label>
+      <input id="receiptPhoto" type="file" accept="image/*" capture="environment" style="display:block;margin:6px 0 12px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="readReceiptPhoto" type="button">Read photo</button>
       </div>
-      <div style="margin-top:14px">
-        <div class="small" style="font-weight:600">Who should share this expense?</div>
-        <div id="realExpenseMembers" class="chips" style="margin-top:8px"></div>
-      </div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px">
-        <button class="btn primary" id="realExpenseSave" type="submit">Save expense</button>
-        <span id="realExpenseStatus" class="small" role="status" aria-live="polite"></span>
+      <label class="small" for="receiptText" style="display:block;margin-top:14px">Or paste the receipt text</label>
+      <textarea id="receiptText" rows="7" placeholder="Example:&#10;Burger ........ 18.00&#10;Fries .......... 8.00&#10;Subtotal ...... 26.00&#10;Tax ............ 2.08&#10;Tip ............ 5.00&#10;Total ......... 33.08" style="display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;margin-top:5px"></textarea>
+      <button class="btn" id="parseReceiptText" type="button" style="margin-top:8px">Read pasted text</button>
+      <div id="receiptReadStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
+      <div id="receiptReview" hidden style="margin-top:18px">
+        <h3 style="font-size:20px">Review receipt items</h3>
+        <p class="small">Check the names and prices. Tap the people who shared each item.</p>
+        <label style="display:block;margin-top:12px">Expense name<input id="receiptTitle" type="text" maxlength="100" required placeholder="Dinner at Harbor Table" style="display:block;width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;margin-top:4px"></label>
+        <div id="receiptItems" style="margin-top:12px"></div>
+        <button class="btn" id="addReceiptItem" type="button" style="margin-top:8px">Add item</button>
+        <div class="hgrid" style="margin-top:14px">
+          <label>Tax ($)<input id="receiptTax" type="number" min="0" step="0.01" value="0.00"></label>
+          <label>Tip ($)<input id="receiptTip" type="number" min="0" step="0.01" value="0.00"></label>
+          <label>Paid by<select id="realExpensePayer" required></select></label>
+        </div>
+        <p class="small" style="margin-top:10px">Tax and tip are split proportionally based on each person's claimed items.</p>
+        <div id="receiptTotal" style="font-weight:700;margin-top:10px"></div>
+        <button class="btn primary" id="realExpenseSave" type="submit" style="margin-top:14px">Save itemized expense</button>
       </div>
     </form>
     <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:22px;padding-top:16px">
@@ -238,7 +251,7 @@ function renderBalances(expenses, items, claims) {
     itemsByExpense.get(item.expense_id).push(item);
   });
   const distribute = (amount, itemClaims) => {
-    if (!itemClaims?.length || amount <= 0) return;
+    if (!itemClaims?.length || amount === 0) return;
     const totalWeight = itemClaims.reduce((sum, claim) => sum + Number(claim.share_weight || 1), 0);
     if (!totalWeight) return;
     let allocated = 0;
@@ -329,57 +342,194 @@ window.addEventListener("fairshare:open-group", async event => {
   }
 });
 $("realExpenseGroup")?.addEventListener("change", () => loadMembersAndExpenses().catch(error => say(error.message, true)));
-$("realExpenseForm")?.addEventListener("submit", async event => {
+
+let receiptDraft = [];
+let receiptPhotoFile = null;
+const receiptPhotoInput = $("receiptPhoto");
+const receiptTextInput = $("receiptText");
+const receiptReview = $("receiptReview");
+const receiptItemsBox = $("receiptItems");
+const receiptStatus = $("receiptReadStatus");
+const centsFromInput = id => Math.round((Number($(id)?.value || 0)) * 100);
+const formatDollars = cents => (Number(cents || 0) / 100).toFixed(2);
+
+function parseReceiptLines(raw) {
+  const result = { items: [], tax: 0, tip: 0, subtotal: null, total: null };
+  String(raw || "").split(/\r?\n/).forEach(line => {
+    const cleaned = line.trim().replace(/[.·•]{2,}/g, " ").replace(/\s+/g, " ");
+    const match = cleaned.match(/^(.*?)\s+\$?(-?\d[\d,]*\.\d{2})\s*$/);
+    if (!match) return;
+    const name = match[1].replace(/[.\s]+$/, "").trim();
+    const amount = Math.round(Number(match[2].replace(/,/g, "")) * 100);
+    if (!name) return;
+    const lower = name.toLowerCase();
+    if (/^(sub\s?total|subtotal)$/.test(lower)) result.subtotal = amount;
+    else if (/\b(tax|hst|gst|vat)\b/.test(lower)) result.tax += amount;
+    else if (/\b(tip|gratuity)\b/.test(lower)) result.tip += amount;
+    else if (/^(grand\s+)?total$|^amount due$/.test(lower)) result.total = amount;
+    else if (/\b(change|cash|visa|mastercard|card|tendered)\b/.test(lower)) return;
+    else result.items.push({ name, amount_cents: amount, claims: new Set() });
+  });
+  return result;
+}
+function receiptPeopleWeights() {
+  const weights = new Map(members.map(m => [m.id, 0]));
+  receiptDraft.forEach(item => {
+    const ids = [...item.claims].filter(id => weights.has(id));
+    if (!ids.length || item.amount_cents <= 0) return;
+    const each = item.amount_cents / ids.length;
+    ids.forEach(id => weights.set(id, weights.get(id) + each));
+  });
+  return weights;
+}
+function renderReceiptDraft() {
+  receiptItemsBox.replaceChildren();
+  receiptDraft.forEach((item, index) => {
+    const row = document.createElement("div");
+    row.style.cssText = "padding:12px 0;border-top:1px solid var(--line)";
+    const fields = document.createElement("div");
+    fields.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 110px auto;gap:8px;align-items:center";
+    const name = document.createElement("input");
+    name.type = "text"; name.value = item.name; name.maxLength = 100; name.setAttribute("aria-label","Item name");
+    name.style.cssText = "min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px";
+    name.addEventListener("input", () => item.name = name.value);
+    const price = document.createElement("input");
+    price.type = "number"; price.min = "-99999"; price.step = "0.01"; price.value = formatDollars(item.amount_cents); price.setAttribute("aria-label","Item price");
+    price.style.cssText = "min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px";
+    price.addEventListener("change", () => { item.amount_cents = Math.round(Number(price.value || 0) * 100); updateReceiptTotal(); });
+    const remove = document.createElement("button");
+    remove.type = "button"; remove.className = "btn"; remove.textContent = "Remove";
+    remove.addEventListener("click", () => { receiptDraft.splice(index,1); renderReceiptDraft(); });
+    fields.append(name,price,remove);
+    const chips = document.createElement("div");
+    chips.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:9px";
+    members.forEach(member => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.textContent = member.name;
+      const paint = () => {
+        const on = item.claims.has(member.id);
+        chip.setAttribute("aria-pressed",String(on));
+        chip.style.cssText = "padding:7px 12px;border-radius:999px;border:2px solid "+(on?"#245b3c":"#8b8175")+";background:"+(on?"#245b3c":"#fff")+";color:"+(on?"#fff":"#29251f")+";font:600 14px system-ui;cursor:pointer";
+      };
+      paint();
+      chip.addEventListener("click",() => { if(item.claims.has(member.id)) item.claims.delete(member.id); else item.claims.add(member.id); paint(); updateReceiptTotal(); });
+      chips.append(chip);
+    });
+    row.append(fields,chips);
+    receiptItemsBox.append(row);
+  });
+  updateReceiptTotal();
+}
+function updateReceiptTotal() {
+  const subtotal = receiptDraft.reduce((sum,item) => sum + Number(item.amount_cents || 0),0);
+  const total = subtotal + centsFromInput("receiptTax") + centsFromInput("receiptTip");
+  $("receiptTotal").textContent = "Receipt total: " + money(total);
+}
+function applyParsedReceipt(parsed) {
+  receiptDraft = parsed.items.map(item => ({...item,claims:new Set(members.map(m => m.id))}));
+  $("receiptTax").value = formatDollars(parsed.tax);
+  $("receiptTip").value = formatDollars(parsed.tip);
+  $("receiptTitle").value = groupSelect.selectedOptions[0]?.textContent ? "Receipt · " + groupSelect.selectedOptions[0].textContent : "Receipt";
+  receiptReview.hidden = false;
+  renderReceiptDraft();
+  const parsedSum = parsed.items.reduce((sum,item) => sum + item.amount_cents,0);
+  receiptStatus.textContent = parsed.subtotal != null && parsed.subtotal !== parsedSum
+    ? "The extracted items add up to " + money(parsedSum) + ", but the printed subtotal is " + money(parsed.subtotal) + ". Check for missing or misread lines."
+    : "Receipt read. Review every item and who shared it before saving.";
+}
+receiptPhotoInput?.addEventListener("change",event => {
+  receiptPhotoFile = event.target.files?.[0] || null;
+  if (receiptPhotoFile) receiptStatus.textContent = "Photo selected. Choose Read photo to extract its items.";
+});
+$("readReceiptPhoto")?.addEventListener("click",async () => {
+  if (!receiptPhotoFile) { receiptStatus.textContent = "Choose a receipt photo first."; return; }
+  const button = $("readReceiptPhoto");
+  button.disabled = true; receiptStatus.textContent = "Reading the receipt photo. The first scan may take a little longer…";
+  try {
+    const { createWorker } = await import("https://esm.sh/tesseract.js@6.0.1");
+    const worker = await createWorker("eng");
+    try {
+      const result = await worker.recognize(receiptPhotoFile);
+      receiptTextInput.value = result.data.text || "";
+      const parsed = parseReceiptLines(result.data.text || "");
+      if (!parsed.items.length) throw new Error("I couldn't find item prices. Try a clearer photo or paste the receipt text.");
+      applyParsedReceipt(parsed);
+    } finally { await worker.terminate(); }
+  } catch (error) {
+    receiptStatus.textContent = "Couldn't read the photo: " + error.message + " You can paste the receipt text instead.";
+  } finally { button.disabled = false; }
+});
+$("parseReceiptText")?.addEventListener("click",() => {
+  const parsed = parseReceiptLines(receiptTextInput.value);
+  if (!parsed.items.length) { receiptStatus.textContent = "No priced items found. Put each item and its price on a separate line."; return; }
+  applyParsedReceipt(parsed);
+});
+$("addReceiptItem")?.addEventListener("click",() => {
+  receiptDraft.push({name:"New item",amount_cents:0,claims:new Set()});
+  renderReceiptDraft();
+});
+["receiptTax","receiptTip"].forEach(id => $(id)?.addEventListener("input",updateReceiptTotal));
+
+$("realExpenseForm")?.addEventListener("submit",async event => {
   event.preventDefault();
   if (!currentUser || !groupSelect.value) return;
-  const title = $("realExpenseTitle").value.trim();
-  const amount = Number($("realExpenseAmount").value);
-  const amountCents = Math.round(amount * 100);
+  const title = $("receiptTitle").value.trim();
   const payerId = payerSelect.value;
-  const claimIds = [...selectedMembers];
-  if (!title || !Number.isFinite(amount) || amountCents <= 0) return say("Enter a name and an amount above $0.", true);
-  if (!payerId) return say("Choose who paid.", true);
-  if (!claimIds.length) return say("Choose at least one person to share this expense.", true);
-  saveButton.disabled = true;
-  say("Saving expense…");
+  const taxCents = centsFromInput("receiptTax");
+  const tipCents = centsFromInput("receiptTip");
+  const subtotalCents = receiptDraft.reduce((sum,item) => sum + Number(item.amount_cents || 0),0);
+  const totalCents = subtotalCents + taxCents + tipCents;
+  if (!title || !receiptDraft.length || totalCents <= 0) return say("Read a receipt and check its items before saving.",true);
+  if (receiptDraft.some(item => !item.name.trim() || !Number.isFinite(item.amount_cents))) return say("Every item needs a name and a valid price.",true);
+  if (receiptDraft.some(item => item.amount_cents > 0 && item.claims.size === 0)) return say("Assign every item to at least one person.",true);
+  if (!payerId) return say("Choose who paid.",true);
+  const weights = receiptPeopleWeights();
+  const weightedPeople = members.filter(member => (weights.get(member.id) || 0) > 0);
+  if ((taxCents > 0 || tipCents > 0) && !weightedPeople.length) return say("Claim at least one item before splitting tax and tip.",true);
+  saveButton.disabled = true; say("Saving itemized receipt…");
   let expenseId = null;
   try {
     const { data: expense, error } = await supabase.from("expenses").insert({
-      group_id: groupSelect.value,
-      created_by: currentUser.id,
-      paid_by: payerId,
-      title,
-      subtotal_cents: amountCents,
-      total_cents: amountCents
+      group_id: groupSelect.value, created_by: currentUser.id, paid_by: payerId,
+      title, subtotal_cents: subtotalCents, total_cents: totalCents
     }).select("id").single();
     if (error) throw error;
     expenseId = expense.id;
-    const { data: item, error: itemError } = await supabase.from("expense_items").insert({
-      expense_id: expenseId,
-      name: title,
-      amount_cents: amountCents,
-      quantity: 1,
-      sort_order: 0,
-      tags: [],
-      is_unclassified: false
-    }).select("id").single();
+    const rows = receiptDraft.map((item,index) => ({
+      expense_id: expenseId, name: item.name.trim(), amount_cents: item.amount_cents,
+      quantity: 1, sort_order: index, tags: [], is_unclassified: false
+    }));
+    if (taxCents > 0) rows.push({expense_id:expenseId,name:"Tax",amount_cents:taxCents,quantity:1,sort_order:rows.length,tags:[],is_unclassified:false});
+    if (tipCents > 0) rows.push({expense_id:expenseId,name:"Tip",amount_cents:tipCents,quantity:1,sort_order:rows.length,tags:[],is_unclassified:false});
+    const { data: savedItems, error: itemError } = await supabase.from("expense_items").insert(rows).select("id,name");
     if (itemError) throw itemError;
-    const { error: claimError } = await supabase.from("item_claims").insert(
-      claimIds.map(userId => ({ item_id: item.id, user_id: userId, share_weight: 1 }))
-    );
-    if (claimError) throw claimError;
-    $("realExpenseTitle").value = "";
-    $("realExpenseAmount").value = "";
-    await loadExpenses();
-    say("Expense saved.");
-  } catch (error) {
-    if (expenseId) {
-      await supabase.from("expenses").delete().eq("id", expenseId);
+    const itemByNameIndex = savedItems || [];
+    const claimsToInsert = [];
+    receiptDraft.forEach((item,index) => {
+      const saved = itemByNameIndex[index];
+      [...item.claims].forEach(userId => claimsToInsert.push({item_id:saved.id,user_id:userId,share_weight:1}));
+    });
+    let cursor = receiptDraft.length;
+    for (const fee of [{name:"Tax",amount:taxCents},{name:"Tip",amount:tipCents}]) {
+      if (fee.amount <= 0) continue;
+      const saved = itemByNameIndex[cursor++];
+      weightedPeople.forEach(member => claimsToInsert.push({
+        item_id:saved.id,user_id:member.id,share_weight:Math.max(1,Math.round(weights.get(member.id)))
+      }));
     }
-    say("Couldn't save the expense: " + error.message, true);
-  } finally {
-    saveButton.disabled = false;
-  }
+    if (claimsToInsert.length) {
+      const { error: claimError } = await supabase.from("item_claims").insert(claimsToInsert);
+      if (claimError) throw claimError;
+    }
+    receiptDraft = []; receiptTextInput.value = ""; receiptPhotoInput.value = ""; receiptPhotoFile = null;
+    receiptReview.hidden = true; receiptStatus.textContent = "";
+    await loadExpenses();
+    say("Itemized receipt saved.");
+  } catch (error) {
+    if (expenseId) await supabase.from("expenses").delete().eq("id",expenseId);
+    say("Couldn't save the receipt: " + error.message,true);
+  } finally { saveButton.disabled = false; }
 });
 
 supabase.auth.onAuthStateChange((_event, session) => {
