@@ -294,7 +294,10 @@ window.addEventListener("fairshare:open-group", async event => {
       say("That group is not available in your account. Refresh and try again.", true);
       return;
     }
-    window.go("trip");
+    // Open the real group-expenses screen directly. This avoids relying on the legacy prototype router.
+    document.querySelectorAll(".screen").forEach(node => { node.hidden = node.id !== "scr-trip"; });
+    $("scr-trip").hidden = false;
+    window.scrollTo(0, 0);
     showExpenseView("list");
     await loadMembersAndExpenses();
   } catch (error) {
