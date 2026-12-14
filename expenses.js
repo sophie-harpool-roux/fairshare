@@ -508,6 +508,7 @@ function receiptPeopleWeights() {
 const DIETARY_OPTIONS = [
   {id:"vegetarian",label:"Vegetarian"},
   {id:"vegan",label:"Vegan"},
+  {id:"halal",label:"Halal"},
   {id:"dairy_free",label:"Dairy-free"},
   {id:"gluten_free",label:"Gluten-free"},
   {id:"nut_free",label:"Nut-free"},
@@ -550,7 +551,7 @@ function renderDietPreferenceControls() {
     const input = document.createElement("input");
     input.type = "checkbox"; input.checked = selected.has(pref.id);
     input.addEventListener("change", async () => {
-      const next = new Set(selected);
+      const next = new Set(me?.preferences || []);
       if (input.checked) next.add(pref.id); else next.delete(pref.id);
       input.disabled = true;
       if (status) status.textContent = "Saving your preferences…";
