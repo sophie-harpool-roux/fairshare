@@ -67,7 +67,12 @@ async function loadGroups() {
   (members || []).forEach(row => counts[row.group_id] = (counts[row.group_id] || 0) + 1);
   (groups || []).forEach(group => {
     const card = el("article");
-    card.style.cssText = "border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:16px";
+    card.style.cssText = "border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:16px;cursor:pointer";
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    const openGroup = () => window.dispatchEvent(new CustomEvent("fairshare:open-group", { detail: { groupId: group.id } }));
+    card.addEventListener("click", openGroup);
+    card.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openGroup(); } });
     const title = el("h3", "", group.name);
     title.style.cssText = "font-size:19px;margin:0 0 5px";
     const meta = el("p", "small", (group.kind || "group") + " · " + (counts[group.id] || 1) + " member" + ((counts[group.id] || 1) === 1 ? "" : "s"));
@@ -78,7 +83,8 @@ async function loadGroups() {
     inviteUrl.searchParams.set("invite", group.invite_code);
     const copy = el("button", "btn", "Copy invite link");
     copy.type = "button";
-    copy.addEventListener("click", async () => {
+    copy.addEventListener("click", async event => {
+      event.stopPropagation();
       try {
         await navigator.clipboard.writeText(inviteUrl.toString());
         copy.textContent = "Copied";
@@ -89,7 +95,12 @@ async function loadGroups() {
     card.append(title, meta, code, copy);
     list.append(card);
   });
-  message(groups?.length ? "Your groups are saved to your account." : "No groups found.");
+  // Hide prototype dashboard cards so users only interact with real groups.
+  document.querySelector("#stats")?.setAttribute("hidden", "");
+  document.querySelector(".dgrid")?.setAttribute("hidden", "");
+  document.querySelector("#scr-dash .h2b")?.setAttribute("hidden", "");
+  document.querySelector("#act")?.setAttribute("hidden", "");
+  message(groups?.length ? "Your groups are saved to your account. Select a group to open it." : "No groups found.");
 }
 
 
