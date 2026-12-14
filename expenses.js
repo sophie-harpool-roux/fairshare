@@ -424,7 +424,7 @@ function parseReceiptLines(raw) {
     const sameLine = line.match(/^(.*?)\s+\$?(-?\d[\d,]*[.]\d{2})\s*$/);
     if (sameLine) {
       const label = sameLine[1].trim();
-      const quantityOnly = /^\d+(?:\s*@\s*\$?[\d,.]+)?$/.test(label);
+      const quantityOnly = /^\d+(?:\s*@)?$/.test(label);
       if (quantityOnly) { pendingQuantity = true; pendingName = ""; }
       else { addLine(label, sameLine[2]); pendingName = ""; pendingQuantity = false; }
       continue;
