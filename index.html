@@ -241,7 +241,13 @@ select{max-width:100%}.tt select{min-width:170px}
     <div><h2 style="font-size:25px">Your groups</h2><p class="small" style="margin:5px 0 0">Create a shared space for a trip, household, or event.</p></div>
     <button class="btn primary" id="showCreateGroup" type="button">Create a group</button>
   </div>
-  <form id="createGroupForm" hidden style="margin-top:16px;max-width:520px">
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line);max-width:520px">
+<h3 style="font-size:17px;margin:0 0 8px">Joining a group?</h3>
+<form id="joinGroupForm"><label class="small" for="joinInviteCode">Enter the invite code your friend shared</label>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:5px">
+<input id="joinInviteCode" type="text" maxlength="20" autocomplete="off" placeholder="Invite code" required style="flex:1;min-width:170px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;text-transform:uppercase">
+<button class="btn" id="joinGroupButton" type="submit">Join group</button></div></form></div>
+<form id="createGroupForm" hidden style="margin-top:16px;max-width:520px">
     <label class="small" for="realGroupName">Group name</label>
     <input id="realGroupName" type="text" maxlength="60" required placeholder="e.g. Summer house" style="display:block;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:5px 0 12px">
     <label class="small" for="realGroupKind">What is this group for?</label>
