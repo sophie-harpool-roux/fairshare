@@ -231,6 +231,27 @@ async function loadExpenses() {
     const itemNames = (itemsByExpense.get(expense.id) || []).flatMap(item => claimsByItem.get(item.id) || []);
     meta.textContent = "Paid by " + payer + (itemNames.length ? " · Shared by " + [...new Set(itemNames)].join(", ") : "") + " · " + new Date(expense.created_at).toLocaleDateString();
     card.append(top, meta);
+    const expenseItems = itemsByExpense.get(expense.id) || [];
+    if (expenseItems.length) {
+      const details = document.createElement("details");
+      details.style.cssText = "margin-top:8px;padding:8px 10px;background:var(--bg);border-radius:10px";
+      const summary = document.createElement("summary");
+      summary.textContent = "View receipt breakdown (" + expenseItems.length + " lines)";
+      summary.style.cssText = "cursor:pointer;font-weight:600;font-size:14px";
+      details.append(summary);
+      expenseItems.forEach(item => {
+        const line = document.createElement("div");
+        line.style.cssText = "display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line);font-size:14px";
+        const name = document.createElement("span");
+        const peopleOnItem = claimsByItem.get(item.id) || [];
+        name.textContent = item.name + (peopleOnItem.length ? " · " + peopleOnItem.join(", ") : " · unclaimed");
+        const price = document.createElement("strong");
+        price.textContent = money(item.amount_cents);
+        line.append(name, price);
+        details.append(line);
+      });
+      card.append(details);
+    }
     listBox.append(card);
   });
 
