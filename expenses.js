@@ -133,11 +133,30 @@ function renderMembers() {
     button.type = "button";
     button.className = "chip";
     button.textContent = member.name;
-    button.setAttribute("aria-pressed", String(selectedMembers.has(member.id)));
+    const paint = () => {
+      const selected = selectedMembers.has(member.id);
+      button.setAttribute("aria-pressed", String(selected));
+      button.style.cssText = [
+        "display:inline-flex",
+        "align-items:center",
+        "justify-content:center",
+        "min-height:40px",
+        "padding:8px 14px",
+        "border:2px solid " + (selected ? "#245b3c" : "#8b8175"),
+        "border-radius:999px",
+        "background:" + (selected ? "#245b3c" : "#fff"),
+        "color:" + (selected ? "#fff" : "#29251f"),
+        "font:600 15px/1.2 system-ui,sans-serif",
+        "cursor:pointer",
+        "opacity:1",
+        "visibility:visible"
+      ].join(";");
+    };
+    paint();
     button.addEventListener("click", () => {
       if (selectedMembers.has(member.id)) selectedMembers.delete(member.id);
       else selectedMembers.add(member.id);
-      button.setAttribute("aria-pressed", String(selectedMembers.has(member.id)));
+      paint();
     });
     memberBox.append(button);
   });
