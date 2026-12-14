@@ -925,7 +925,7 @@ $('runTests').addEventListener('click',()=>{
 
 
 /* ---------- tabs ---------- */
-const NAVOF={dash:'dash',scan:'scan',flow:'scan',trip:'scan',house:'scan',profile:'profile'};
+const NAVOF={dash:'dash',scan:'scan',flow:'scan',trip:'dash',house:'scan',profile:'profile'};
 let curScreen='dash';
 function go(k){curScreen=k;Object.keys(NAVOF).forEach(s=>{$('scr-'+s).hidden=s!==k;});
   document.querySelectorAll('.tabs button').forEach(b=>{if(b.dataset.go===NAVOF[k])b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
