@@ -35,10 +35,12 @@ if (screen) {
         <span id="realExpenseStatus" class="small" role="status" aria-live="polite"></span>
       </div>
     </form>
-    <div style="border-top:1px solid var(--line);margin-top:22px;padding-top:16px">
-      <h3 style="font-size:20px">Saved expenses</h3>
-      <div id="realExpenseList" style="margin-top:10px"></div>
-    </div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:22px;padding-top:16px">
+      <button class="btn primary" type="button" id="realExpenseTabList" aria-pressed="true">Expenses</button>
+      <button class="btn" type="button" id="realExpenseTabBalances" aria-pressed="false">Who owes what</button>
+    </div>
+    <div id="realExpenseListView" style="margin-top:12px"><h3 style="font-size:20px">Saved expenses</h3><div id="realExpenseList" style="margin-top:10px"></div></div>
+    <div id="realExpenseBalanceView" hidden style="margin-top:12px"><h3 style="font-size:20px">Group balances</h3><p class="sub">Each person’s shares are compared with what they paid. Suggested payments bring everyone even.</p><div id="realExpenseBalanceSummary" style="margin-top:12px"></div><div id="realExpenseSettlements" style="margin-top:16px"></div></div>`;
   const before = screen.querySelector(".sub2");
   screen.insertBefore(panel, before || screen.firstChild);
 }
@@ -47,6 +49,8 @@ const groupSelect = $("realExpenseGroup");
 const payerSelect = $("realExpensePayer");
 const memberBox = $("realExpenseMembers");
 const listBox = $("realExpenseList");
+const balanceSummary = $("realExpenseBalanceSummary");
+const settlementBox = $("realExpenseSettlements");
 const statusBox = $("realExpenseStatus");
 const saveButton = $("realExpenseSave");
 let groups = [];
@@ -159,7 +163,7 @@ async function loadExpenses() {
   if (itemError) throw itemError;
   const itemIds = (items || []).map(item => item.id);
   const { data: claims, error: claimError } = itemIds.length
-    ? await supabase.from("item_claims").select("item_id,user_id").in("item_id", itemIds)
+    ? await supabase.from("item_claims").select("item_id,user_id,share_weight").in("item_id", itemIds)
     : { data: [], error: null };
   if (claimError) throw claimError;
   const memberNames = new Map(members.map(member => [member.id, member.name]));
@@ -192,7 +196,92 @@ async function loadExpenses() {
     card.append(top, meta);
     listBox.append(card);
   });
+
+  renderBalances(expenses, items || [], claims || []);
 }
+
+function renderBalances(expenses, items, claims) {
+  const net = new Map(members.map(member => [member.id, 0]));
+  const names = new Map(members.map(member => [member.id, member.name]));
+  const claimsByItem = new Map();
+  claims.forEach(claim => {
+    if (!claimsByItem.has(claim.item_id)) claimsByItem.set(claim.item_id, []);
+    claimsByItem.get(claim.item_id).push(claim);
+  });
+  const itemsByExpense = new Map();
+  items.forEach(item => {
+    if (!itemsByExpense.has(item.expense_id)) itemsByExpense.set(item.expense_id, []);
+    itemsByExpense.get(item.expense_id).push(item);
+  });
+  const distribute = (amount, itemClaims) => {
+    if (!itemClaims?.length || amount <= 0) return;
+    const totalWeight = itemClaims.reduce((sum, claim) => sum + Number(claim.share_weight || 1), 0);
+    if (!totalWeight) return;
+    let allocated = 0;
+    itemClaims.forEach((claim, index) => {
+      const share = index === itemClaims.length - 1
+        ? amount - allocated
+        : Math.round(amount * Number(claim.share_weight || 1) / totalWeight);
+      allocated += share;
+      if (net.has(claim.user_id)) net.set(claim.user_id, net.get(claim.user_id) - share);
+    });
+  };
+  expenses.forEach(expense => {
+    if (expense.paid_by && net.has(expense.paid_by)) net.set(expense.paid_by, net.get(expense.paid_by) + Number(expense.total_cents || 0));
+    (itemsByExpense.get(expense.id) || []).forEach(item => {
+      distribute(Number(item.amount_cents || 0), claimsByItem.get(item.id) || []);
+    });
+  });
+  balanceSummary.replaceChildren();
+  const rows = members.map(member => ({ ...member, cents: net.get(member.id) || 0 }));
+  if (!expenses.length) {
+    const empty = document.createElement("p"); empty.className = "small"; empty.textContent = "Add an expense to see group balances."; balanceSummary.append(empty);
+    settlementBox.replaceChildren(); return;
+  }
+  rows.forEach(row => {
+    const line = document.createElement("div");
+    line.style.cssText = "display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)";
+    const label = document.createElement("span"); label.textContent = row.name;
+    const amount = document.createElement("strong"); amount.textContent = (row.cents > 0 ? "gets back " : row.cents < 0 ? "owes " : "settled ") + money(Math.abs(row.cents));
+    amount.style.color = row.cents > 0 ? "var(--ok)" : row.cents < 0 ? "var(--warm)" : "var(--muted)";
+    line.append(label, amount); balanceSummary.append(line);
+  });
+  const debtors = rows.filter(row => row.cents < 0).map(row => ({ id: row.id, cents: -row.cents }));
+  const creditors = rows.filter(row => row.cents > 0).map(row => ({ id: row.id, cents: row.cents }));
+  const transfers = [];
+  let d = 0, c = 0;
+  while (d < debtors.length && c < creditors.length) {
+    const amount = Math.min(debtors[d].cents, creditors[c].cents);
+    if (amount > 0) transfers.push({ from: debtors[d].id, to: creditors[c].id, cents: amount });
+    debtors[d].cents -= amount; creditors[c].cents -= amount;
+    if (!debtors[d].cents) d++;
+    if (!creditors[c].cents) c++;
+  }
+  settlementBox.replaceChildren();
+  const heading = document.createElement("h3"); heading.style.fontSize = "18px"; heading.textContent = "Suggested payments"; settlementBox.append(heading);
+  if (!transfers.length) {
+    const settled = document.createElement("p"); settled.className = "small"; settled.textContent = "Everyone is even."; settlementBox.append(settled);
+  } else {
+    transfers.forEach(transfer => {
+      const line = document.createElement("div"); line.style.cssText = "padding:9px 0;border-bottom:1px solid var(--line)";
+      const text = document.createElement("strong"); text.textContent = (names.get(transfer.from) || "Member") + " pays " + (names.get(transfer.to) || "Member") + " " + money(transfer.cents);
+      line.append(text); settlementBox.append(line);
+    });
+    const note = document.createElement("p"); note.className = "small"; note.style.marginTop = "10px"; note.textContent = "These are suggested transfers only. Payments are not marked as completed in Fairshare yet."; settlementBox.append(note);
+  }
+}
+
+function showExpenseView(view) {
+  const isBalances = view === "balances";
+  $("realExpenseListView").hidden = isBalances;
+  $("realExpenseBalanceView").hidden = !isBalances;
+  $("realExpenseTabList").setAttribute("aria-pressed", String(!isBalances));
+  $("realExpenseTabBalances").setAttribute("aria-pressed", String(isBalances));
+  $("realExpenseTabList").classList.toggle("primary", !isBalances);
+  $("realExpenseTabBalances").classList.toggle("primary", isBalances);
+}
+$("realExpenseTabList")?.addEventListener("click", () => showExpenseView("list"));
+$("realExpenseTabBalances")?.addEventListener("click", () => showExpenseView("balances"));
 $("realExpenseGroup")?.addEventListener("change", () => loadMembersAndExpenses().catch(error => say(error.message, true)));
 $("realExpenseForm")?.addEventListener("submit", async event => {
   event.preventDefault();
