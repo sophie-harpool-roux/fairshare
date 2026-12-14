@@ -41,8 +41,13 @@ if (screen) {
     </div>
     <div id="realExpenseListView" style="margin-top:12px"><h3 style="font-size:20px">Saved expenses</h3><div id="realExpenseList" style="margin-top:10px"></div></div>
     <div id="realExpenseBalanceView" hidden style="margin-top:12px"><h3 style="font-size:20px">Group balances</h3><p class="sub">Each person’s shares are compared with what they paid. Suggested payments bring everyone even.</p><div id="realExpenseBalanceSummary" style="margin-top:12px"></div><div id="realExpenseSettlements" style="margin-top:16px"></div></div>`;
-  const before = screen.querySelector(".sub2");
-  screen.insertBefore(panel, before || screen.firstChild);
+  // Insert into the .narrow wrapper. The tab row is nested inside it,
+  // so inserting against it at the screen level throws a NotFoundError
+  // and prevents the rest of this module (including group loading) from running.
+  const narrow = screen.querySelector(".narrow");
+  const before = narrow?.querySelector(".sub2");
+  if (narrow) narrow.insertBefore(panel, before || narrow.firstChild);
+  else screen.append(panel);
 }
 
 const groupSelect = $("realExpenseGroup");
