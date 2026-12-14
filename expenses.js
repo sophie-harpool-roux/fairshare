@@ -583,6 +583,11 @@ function renderReceiptDraft() {
     name.type = "text"; name.value = item.name; name.maxLength = 100; name.setAttribute("aria-label","Item name");
     name.style.cssText = "min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px";
     name.addEventListener("input", () => item.name = name.value);
+    name.addEventListener("change", () => {
+      item.name = name.value;
+      members.forEach(member => { if (preferenceConflict(item.name, member.preferences || new Set()).length) item.claims.delete(member.id); });
+      renderReceiptDraft();
+    });
     const price = document.createElement("input");
     price.type = "number"; price.min = "-99999"; price.step = "0.01"; price.value = formatDollars(item.amount_cents); price.setAttribute("aria-label","Item price");
     price.style.cssText = "min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px";
