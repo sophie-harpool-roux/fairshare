@@ -718,12 +718,30 @@ const DIET_DESC={vegetarian:'Skips meat, poultry, pork, and seafood',vegan:'Also
 const DIET_ORDER=['vegetarian','vegan','pescatarian','halal','nopork','noshellfish','glutenfree','nutfree','noalcohol'];
 function save(){try{if($('remember').checked)localStorage.setItem('fairshare.mydiets',JSON.stringify([...ME.diets]));else localStorage.removeItem('fairshare.mydiets');}catch(e){}}
 function renderProfile(){
+  const user=window.fairshareUser;
+  if(user){
+    ME.name=user.user_metadata?.display_name||user.email?.split('@')[0]||ME.name;
+    ME.name=ME.name.charAt(0).toUpperCase()+ME.name.slice(1);
+  }
+  $('pfName').textContent=ME.name;
+  $('pfAv').textContent=ini(ME.name);
   const box=$('rules');box.textContent='';
   DIET_ORDER.filter(k=>DIETS[k]).forEach(k=>box.append(h('div',{class:'rule'},h('div',null,h('b',null,DIETS[k].label),h('span',{class:'d'},DIET_DESC[k]||'')),
     h('label',{class:'sw'},h('input',{type:'checkbox','aria-label':DIETS[k].label,checked:ME.diets.has(k),onchange:e=>{if(e.target.checked)ME.diets.add(k);else ME.diets.delete(k);dropBlocked();save();renderAll();}}),h('i')))));
   $('rulesFt').textContent=ME.diets.size?'Your rules: '+[...ME.diets].map(d=>DIETS[d].label).join(', ')+'. Matching items are locked off for you.':'No rules set, so you share everything on grocery receipts.';
   const fr=$('frules');fr.textContent='';
   FRIENDS.filter(f=>!f.me).forEach(f=>fr.append(h('div',{class:'frc'},h('div',null,h('span',{class:'avatar sm',style:'--pc:'+f.color},ini(f.name)),f.name),h('span',null,f.diets.size?[...f.diets].map(d=>h('span',{class:'tagp'},'🔒 '+DIETS[d].label)):h('span',{class:'small'},'No rules')))));
+}
+function applyFairshareUser(name){
+  if(!name)return;
+  ME.name=name;
+  renderProfile();
+  renderDash();
+}
+window.addEventListener('fairshare:user',event=>applyFairshareUser(event.detail?.displayName));
+if(window.fairshareUser){
+  const user=window.fairshareUser;
+  applyFairshareUser(user.user_metadata?.display_name||user.email?.split('@')[0]||'there');
 }
 $('remember').addEventListener('change',save);
 try{const s=localStorage.getItem('fairshare.mydiets');if(s){JSON.parse(s).filter(d=>DIETS[d]).forEach(d=>ME.diets.add(d));$('remember').checked=true;}}catch(e){}
@@ -929,7 +947,14 @@ const NAVOF={dash:'dash',scan:'scan',flow:'scan',trip:'dash',house:'scan',profil
 let curScreen='dash';
 function go(k){curScreen=k;Object.keys(NAVOF).forEach(s=>{$('scr-'+s).hidden=s!==k;});
   document.querySelectorAll('.tabs button').forEach(b=>{if(b.dataset.go===NAVOF[k])b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
-  window.scrollTo(0,0);if(k==='dash')renderDash();if(k==='flow')showStep(step);if(k==='profile')renderProfile();renderTrip();renderHome();renderGroupPickers();}
+  window.scrollTo(0,0);if(k==='dash')renderDash();if(k==='flow')showStep(step);if(k==='profile'){
+    const user=window.fairshareUser;
+    if(user){
+      const name=user.user_metadata?.display_name||user.email?.split('@')[0]||'there';
+      ME.name=name.charAt(0).toUpperCase()+name.slice(1);
+    }
+    renderProfile();
+  }renderTrip();renderHome();renderGroupPickers();}
 // Expose navigation for the real Supabase group cards module.
 window.go = go;
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
