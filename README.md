@@ -1,68 +1,67 @@
-# Fairshare PWA — first build
+# Fairshare
 
-This project wraps the supplied `Fairshare.html` prototype as an installable Progressive Web App and adds a production-oriented Supabase data foundation.
+Fairshare is an installable expense-sharing PWA focused on itemized receipt splitting. People claim the items they actually had, and the app saves shared group expenses so members can review the breakdown.
 
-## What's included
+## Current architecture
 
-- `index.html`: your original Fairshare interface and expense-splitting logic, preserved as the starting point.
-- `manifest.webmanifest`, `sw.js`, `icons/`: installability metadata, app icons and an offline app-shell cache.
-- `supabase/migrations/001_initial_schema.sql`: shared accounts, profiles, groups, memberships, expenses, receipt line items, claims and settlements, with row-level security policies.
-- `supabase/functions/receipt-ai/index.ts`: authenticated server-side receipt-image extraction. The Anthropic key stays on the server, not in browser code.
-- `.env.example`: configuration names (no secrets).
+This is a static, browser-based PWA (not a Next.js app).
 
-## Authentication milestone
+- `index.html`: app shell, screens, and core receipt-splitting interface.
+- `auth.js`: Supabase email magic-link authentication and profile creation.
+- `groups.js`: create groups, load memberships, and join by invite code.
+- `expenses.js`: load group expenses and persist expenses, receipt line items, and item claims.
+- `manifest.webmanifest`, `sw.js`, `icons/`: installability metadata, app icons, and an offline app-shell cache.
+- `supabase/migrations/`: tracked database changes made after migration tracking was introduced.
 
-- Email magic-link sign-in is wired to the Supabase project.
-- Signed-in users get a profile row created in `profiles`.
-- The browser uses only the project URL and publishable key.
-- Before production, set Supabase Auth **Site URL** and **Redirect URLs** to the deployed HTTPS origin (and your localhost origin for local testing).
+## Live services
 
-This is the first live-backend connection. Group and expense screens still contain the original demo data and are not yet persisted or shared.
+- **GitHub:** `sophie-harpool-roux/fairshare`, production branch `main`.
+- **Vercel:** project `fairshare`, connected to the GitHub repository. Production domain: https://fairshare-brown.vercel.app
+- **Supabase:** project ref `ghoazlvswjocuhzfbkzi`, region `us-east-2`.
 
-## Important current limitation
+Vercel deploys the static site from the repository. The browser modules connect directly to Supabase using the project URL and publishable key. A Supabase publishable key is intended for browser use; access to user data is controlled by Row Level Security (RLS). Never put a Supabase service-role/secret key or an Anthropic API key in browser code.
 
-The supplied HTML explicitly labels the dashboard people and balances as demo data. It stores only the optional dietary preferences in browser `localStorage`; it does not yet persist groups, expenses or settlements to a shared database. This first build makes the interface installable and prepares the backend, but it is **not yet a multi-user launch**. The next integration step is to replace the demo seed/state in `index.html` with authenticated Supabase reads and writes, then connect invitations, shared balances and the receipt function.
+## Supabase data model
+
+The live database currently contains these public tables:
+
+- `profiles`: user display names and dietary preferences.
+- `groups` and `group_members`: shared groups, invite codes, and membership roles.
+- `expenses`: group expenses, payer, subtotal, tax, tip, and total in integer cents.
+- `expense_items` and `item_claims`: receipt lines and the members claiming each item.
+- `settlements`: settlement records (the current test database has no settlement rows).
+
+All listed tables have Row Level Security enabled. Group and expense access is intended to be limited to authenticated group members.
+
+### Existing database setup note
+
+The original tables and policies were created directly in the Supabase project before migration tracking was established. The Supabase migration history was empty when this repository was audited on 2026-12-18. Therefore, the migration folder does **not yet contain a complete reproducible baseline** of the existing database. Keep the live schema intact; do not replay a guessed initial schema over production. Capture a reviewed baseline before setting up a fresh environment.
+
+The first tracked migration, `20261218000000_restrict_security_definer_helpers.sql`, limits execution of membership-checking SECURITY DEFINER functions to authenticated users and removes direct client execution of the group-creator trigger function.
+
+## Supabase Edge Function
+
+The project currently has an active `fairshare-ai` Edge Function with JWT verification enabled. It supports receipt extraction and balance explanations through server-side Anthropic API calls. The frontend modules should be explicitly wired to this function before describing those AI capabilities as part of the live user flow. Configure `ANTHROPIC_API_KEY` as a Supabase Function secret, never as a Vercel public variable or browser-side value.
 
 ## Run locally
 
-Requires Node.js 20+.
+The app is static and can be served from the repository root:
 
 ```bash
 npx serve .
 ```
 
-Open the local URL on desktop or mobile. Service workers require HTTPS or localhost. For local PWA testing, `npx serve` is sufficient.
+Use HTTPS or localhost for service-worker testing. Supabase Auth redirect URLs must include the local origin used for testing.
 
-## Deploy the PWA shell
+## Deploy
 
-Deploy the folder to any static HTTPS host (for example, Netlify, Vercel static hosting, or Cloudflare Pages). Keep `index.html` at the site root so the service worker scope remains `/`.
+Push changes to `main`; the connected Vercel project builds and deploys the repository. After a successful production deployment, verify the live site, email sign-in, group creation/invites, receipt save, and cross-user visibility.
 
-## Configure Supabase
+## Before public launch
 
-1. Create a Supabase project.
-2. Install the Supabase CLI and link this folder to your project.
-3. Apply the migration:
-
-   ```bash
-   supabase db push
-   ```
-
-4. Set function secrets:
-
-   ```bash
-   supabase secrets set ANTHROPIC_API_KEY=... APP_ORIGIN=https://your-domain.example
-   ```
-
-5. Deploy the receipt function:
-
-   ```bash
-   supabase functions deploy receipt-ai
-   ```
-
-6. Configure Supabase Auth providers and allowed redirect URLs for your deployed domain.
-
-Do not put the Supabase service-role key or Anthropic API key in frontend code. The browser may use only the Supabase project URL and anon/publishable key.
-
-## Next engineering milestone
-
-Implement auth and onboarding, create/join group flows with invite links, persist all expenses and item claims, calculate balances from canonical cent amounts, and add settlement confirmation. Before public launch, add automated tests for RLS and group invitation abuse, receipt upload limits/retention, account deletion/export, accessibility, and payment/settlement wording. Fairshare calculates who owes whom; it does not move money in this build.
+- Capture and review a complete baseline migration for the existing Supabase schema and policies.
+- Keep RLS enabled and test access with at least two separate accounts.
+- Review Supabase security and performance advisories; enable leaked-password protection.
+- Test receipt parsing against printed subtotals/tax/tip and require human review before saving.
+- Add account data export/deletion and receipt retention controls.
+- Make clear that Fairshare calculates balances; it does not move money.
